@@ -15,8 +15,9 @@ function ensureBox() {
   return box;
 }
 
-function show(hindi, english) {
+function show(hindi, english, gender) {
   const el = ensureBox();
+  el.classList.toggle('hld-male', gender === 'male');
   el.querySelector('.hld-hi').textContent = hindi;
   el.querySelector('.hld-en').textContent = english;
   el.classList.add('hld-show');
@@ -38,7 +39,7 @@ function flush(reason) {
 }
 
 chrome.runtime.onMessage.addListener((msg) => {
-  if (msg.type === 'subtitle') show(msg.hindi, msg.english);
+  if (msg.type === 'subtitle') show(msg.hindi, msg.english, msg.gender);
   else if (msg.type === 'clear') clear();
 });
 

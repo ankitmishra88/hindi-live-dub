@@ -76,9 +76,14 @@ not to send the Hindi text to Google for speaking.
 - The popup shows what it is doing while it runs: the sound level, the last English sentence it
   heard, and how many pieces were spoken, skipped, or cleared by a pause or jump.
 - **Original English volume**: how loud the original sound stays under the Hindi voice.
-- **Hindi voice (Female / Male)**: Female uses the online voice. Male uses a male Hindi system voice
-  if one is installed; otherwise the online voice is played deeper and about 15% slower.
-- **Hindi voice speed**: the voice also speeds up by itself when it falls behind.
+- **Hindi voice**: *Match the speaker* (default) listens to how high or low each speaker's voice is
+  and answers with a female or male voice accordingly; a man's lines are also shown in yellow
+  subtitles and a woman's in white. *Always female* / *Always male* fix the voice.
+- **Match speaker's speed and tone** (default on): each Hindi sentence is fitted to the time the
+  speaker took for the original and its pitch is moved toward the speaker's own. Turn it off to
+  set a fixed speed with the **Hindi voice speed** slider.
+- **Pauses**: the Hindi keeps the speaker's rhythm. Sentences start as far apart as the originals
+  did, and a change of speaker always gets a clear gap. Pauses shrink when the dub is behind.
 - Pausing, or jumping more than a few seconds in a recorded video, stops the Hindi voice; it resumes
   with what is said next. On live streams only pausing does this.
 - The Hindi voice runs a few seconds behind the picture. That is unavoidable when translating live speech.
@@ -108,10 +113,13 @@ node build.mjs
 
 The loadable extension is written to `extension/`. `node build.mjs --test` plus
 `node test/run.mjs` runs the end-to-end test in headless Chromium
-(`SCENARIO=online|online-fail|system|system-fast|events|events-live`).
+(`SCENARIO=online|online-fail|system|system-fast|speakers|speakers-system|events|events-live`).
 
 ## Known limits
 
-- No lip sync, one Hindi voice for every speaker.
+- No lip sync. Speakers are told apart only by pitch: two men, or two women, sound the same, and a
+  man speaking in a high, excited voice can be given the female voice.
+- Only speed and overall pitch follow the speaker; emotion and emphasis are not copied.
+- With the online voice, a male speaker is the same voice shifted lower, not a different person.
 - Loud music or several people talking at once reduce accuracy.
 - Desktop only (Brave on Android/iOS does not run extensions).

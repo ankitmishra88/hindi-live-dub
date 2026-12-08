@@ -6,7 +6,8 @@ export const DEFAULTS = {
   whisperModel: 'onnx-community/whisper-base.en',
   voiceEngine: 'online', // 'online' (Google voice) | 'system' (operating system voice)
   voiceName: '',
-  voiceGender: 'female', // 'female' | 'male'
+  matchSpeaker: true, // fit each Hindi sentence to the original's length and pitch
+  speakerVoice: 'auto', // 'auto' (male or female voice by the speaker's pitch) | 'female' | 'male'
   openaiKey: '',
   sttModel: 'gpt-transcribe',
   translateModel: 'gpt-6-luna',

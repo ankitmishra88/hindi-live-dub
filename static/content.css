@@ -29,3 +29,5 @@
   font-size: clamp(11px, 1.2vw, 16px);
   text-shadow: 0 0 4px #000, 0 0 4px #000;
 }
+/* A male speaker's lines are yellow, a female speaker's white, as in TV subtitles. */
+#hld-subtitle.hld-male .hld-hi { color: #ffe066; }

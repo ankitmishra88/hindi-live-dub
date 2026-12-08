@@ -1,5 +1,5 @@
 // Free English -> Hindi translation through Google's public translate endpoints.
-// These are unofficial and occasionally refuse requests, so two are tried and the
+// These are unofficial and occasionally refuse requests, so three are tried and the
 // one that last worked is used first.
 const q = (text) => encodeURIComponent(text);
 const endpoints = [
@@ -10,6 +10,10 @@ const endpoints = [
   {
     url: (t) => `https://clients5.google.com/translate_a/t?client=dict-chrome-ex&sl=en&tl=hi&q=${q(t)}`,
     parse: (d) => (Array.isArray(d[0]) ? d[0][0] : d[0]),
+  },
+  {
+    url: (t) => `https://translate.google.com/translate_a/single?client=at&sl=en&tl=hi&dt=t&q=${q(t)}`,
+    parse: (d) => d[0].map((part) => part[0]).join(''),
   },
 ];
 let preferred = 0;

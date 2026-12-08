@@ -77,18 +77,18 @@ export async function translate(text, previous, s) {
   return ((await res.json()).choices?.[0]?.message?.content || '').trim();
 }
 
-// 'marin' is the default (female) voice; when Male is chosen and the name was not
+// 'marin' is the default (female) voice; for a male speaker, when the name was not
 // changed in Settings, use the male-sounding 'cedar' instead.
-function voiceFor(s) {
-  return s.voiceGender === 'male' && s.ttsVoice === 'marin' ? 'cedar' : s.ttsVoice;
+function voiceFor(s, gender) {
+  return gender === 'male' && s.ttsVoice === 'marin' ? 'cedar' : s.ttsVoice;
 }
 
-export async function speech(text, s) {
+export async function speech(text, s, gender = 'female') {
   const res = await check(
     await fetch(BASE + '/audio/speech', {
       method: 'POST',
       headers: { Authorization: 'Bearer ' + s.openaiKey, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ model: s.ttsModel, voice: voiceFor(s), input: text, response_format: 'mp3' }),
+      body: JSON.stringify({ model: s.ttsModel, voice: voiceFor(s, gender), input: text, response_format: 'mp3' }),
     })
   );
   return res.blob();

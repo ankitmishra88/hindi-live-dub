@@ -55,6 +55,7 @@ function renderLive() {
   const bars = Math.min(8, Math.round(Math.sqrt(live.level || 0) * 14));
   add('Sound: ' + '▮'.repeat(bars) + '▯'.repeat(8 - bars) + (live.level < 0.003 ? '  (silent)' : ''));
   if (live.heard) add('Heard: ' + live.heard);
+  if (live.speaker) add('Speaker: ' + live.speaker);
   const voice = { online: 'online voice', system: "computer's voice", openai: 'OpenAI voice', none: 'no voice (subtitles only)' }[live.engineNow] || '';
   add(`Pieces heard ${live.pieces} · spoken ${live.spoken} · skipped ${live.lost} · cleared by pause/jump ${live.flushes}`);
   if (voice) add('Voice: ' + voice);
@@ -71,10 +72,14 @@ async function init() {
   $('vol').value = Math.round(s.originalVolume * 100);
   $('rate').value = s.rate;
   $('subs').checked = s.subtitles;
-  $('gender').value = s.voiceGender;
+  $('match').checked = s.matchSpeaker;
+  $('gender').value = s.speakerVoice;
   const labels = () => {
     $('volV').textContent = $('vol').value + '%';
-    $('rateV').textContent = Number($('rate').value).toFixed(2) + '×';
+    // With matching on, the speed follows the speaker, so the slider is not used.
+    $('rate').disabled = $('match').checked;
+    $('rateRow').classList.toggle('off', $('match').checked);
+    $('rateV').textContent = $('match').checked ? 'follows speaker' : Number($('rate').value).toFixed(2) + '×';
   };
   labels();
 
@@ -85,7 +90,8 @@ async function init() {
   };
   $('vol').addEventListener('input', () => change({ originalVolume: $('vol').value / 100 }));
   $('rate').addEventListener('input', () => change({ rate: Number($('rate').value) }));
-  $('gender').addEventListener('change', () => change({ voiceGender: $('gender').value }));
+  $('gender').addEventListener('change', () => change({ speakerVoice: $('gender').value }));
+  $('match').addEventListener('change', () => change({ matchSpeaker: $('match').checked }));
   $('subs').addEventListener('change', () => change({ subtitles: $('subs').checked }));
   $('opts').addEventListener('click', (e) => {
     e.preventDefault();

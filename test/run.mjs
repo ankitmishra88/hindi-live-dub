@@ -1,5 +1,5 @@
 // End-to-end test in headless Chromium. Build first with: node build.mjs --test
-// Scenarios (env SCENARIO): online (default) | online-fail | system | system-fast | events | events-live
+// Scenarios (env SCENARIO): online (default) | online-fail | system | system-fast | events | events-live | speakers | speakers-system
 import { createRequire } from 'node:module';
 const { chromium } = createRequire(import.meta.url)('playwright');
 import http from 'node:http';
@@ -54,18 +54,19 @@ const log = (...a) => console.log(`[${((Date.now() - t0) / 1000).toFixed(1)}s]`,
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // Stand-in for the operating system voice: records requests, "finishes" after ttsMs.
-await sw.evaluate(async ([settings, ttsMs]) => {
+await sw.evaluate(async ([settings, ttsMs, twoVoices]) => {
   await chrome.storage.local.set(settings);
   self.__tts = [];
   chrome.tts.speak = (text, opts) => {
     self.__tts.push({ text, voice: opts.voiceName, pitch: opts.pitch });
     setTimeout(() => opts.onEvent({ type: 'end' }), ttsMs);
   };
-  chrome.tts.getVoices = async () => [{ voiceName: 'Lekha', lang: 'hi-IN' }];
-}, [{ voiceEngine: scenario.startsWith('system') ? 'system' : 'online', simulateVoiceOutage: scenario === 'online-fail' }, scenario === 'system-fast' ? 60 : 1500]);
+  chrome.tts.getVoices = async () => [{ voiceName: 'Lekha', lang: 'hi-IN' }, ...(twoVoices ? [{ voiceName: 'Neel', lang: 'hi-IN' }] : [])];
+}, [{ voiceEngine: scenario.startsWith('system') || scenario === 'speakers-system' ? 'system' : 'online', simulateVoiceOutage: scenario === 'online-fail' }, scenario === 'system-fast' ? 60 : 1500, scenario === 'speakers-system']);
 
 const page = await ctx.newPage();
 await page.goto('http://localhost/');
+if (scenario.startsWith('speakers')) await page.evaluate(() => { document.getElementById('v').src = 'two-speakers.wav'; });
 if (scenario === 'events-live') await page.evaluate(() => { document.getElementById('v').src = 'jfk.wav?live=1'; });
 const tabId = await sw.evaluate(async () => (await chrome.tabs.query({ active: true, lastFocusedWindow: true }))[0].id);
 const popup = await ctx.newPage();
@@ -78,7 +79,7 @@ log('ready:', JSON.stringify(await state()));
 
 const playClip = async () => {
   await page.evaluate(() => { const v = document.getElementById('v'); v.currentTime = 0; return v.play(); });
-  await page.waitForFunction(() => document.getElementById('v').ended, null, { timeout: 30000 });
+  await page.waitForFunction(() => document.getElementById('v').ended, null, { timeout: 40000 });
 };
 const drain = async () => { for (let i = 0; i < 40; i++) { await sleep(500); const d = await diag(); if (d && !d.pending && !d.queued && d.spoken + d.lost >= d.pieces - 1) break; } await sleep(1500); };
 
@@ -108,10 +109,10 @@ if (scenario.startsWith('events')) {
   const d = await diag();
   log('diag:', JSON.stringify({ ...d, log: undefined }));
   log('log:\n  ' + d.log.join('\n  '));
-  log('system-voice requests:', JSON.stringify(await sw.evaluate(() => self.__tts.map((t) => t.text.slice(0, 40)))));
+  log('system-voice requests:', JSON.stringify(await sw.evaluate(() => self.__tts.map((t) => `${t.voice} pitch ${t.pitch}: ${t.text.slice(0, 30)}`))));
   log('state warning:', (await state()).warning || '(none)');
   await page.bringToFront();
-  log('overlay:', await page.evaluate(() => document.querySelector('#hld-subtitle')?.textContent));
+  log('overlay:', await page.evaluate(() => { const b = document.querySelector('#hld-subtitle'); return b && `[${b.className}] ${b.textContent}`; }));
   await popup.bringToFront();
   await sleep(1200);
   log('popup:\n' + (await popup.innerText('#status')) + '\n' + (await popup.innerText('#live')));

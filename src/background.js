@@ -59,8 +59,8 @@ async function start(tabId, streamId) {
   await toOffscreen({ type: 'start', streamId, settings });
 }
 
-async function speak(text, rate, sendResponse) {
-  sendResponse(await speakSystemVoice(text, rate, await loadSettings()));
+async function speak(text, rate, gender, sendResponse) {
+  sendResponse(await speakSystemVoice(text, rate, await loadSettings(), gender));
 }
 
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
@@ -102,7 +102,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       getState().then((state) => toTab(state.tabId, msg));
       return;
     case 'tts-speak':
-      speak(msg.text, msg.rate, sendResponse);
+      speak(msg.text, msg.rate, msg.gender, sendResponse);
       return true;
     case 'flush':
       // From the content script: the viewer paused, seeked or changed video.

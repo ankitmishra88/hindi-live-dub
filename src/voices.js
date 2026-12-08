@@ -15,28 +15,31 @@ export async function hindiVoices() {
   return voices.filter((v) => (v.lang || '').toLowerCase().startsWith('hi'));
 }
 
-// Picks the Hindi voice: the one chosen in Settings, else one of the wanted gender,
-// else any Hindi voice. `matched` says whether the gender wish was met.
+// Picks the Hindi system voice for a speaker gender: a voice of that gender if there
+// is one, else the voice chosen in Settings, else any Hindi voice. `pitch` compensates
+// when the voice found is of the other gender.
 export async function findHindiVoice(preferred, gender = 'female') {
   const hindi = await hindiVoices();
   const chosen = hindi.find((v) => v.voiceName === preferred);
-  if (chosen) return { voice: chosen, matched: true };
   const byGender = hindi.find((v) => voiceGender(v) === gender);
-  if (byGender) return { voice: byGender, matched: true };
-  return { voice: hindi[0] || null, matched: gender === 'female' };
+  let voice = hindi[0] || null;
+  if (chosen && (voiceGender(chosen) === gender || !byGender)) voice = chosen;
+  else if (byGender) voice = byGender;
+  if (!voice) return { voice: null, pitch: 1 };
+  const is = voiceGender(voice) || 'female';
+  return { voice, pitch: is === gender ? 1 : gender === 'male' ? 0.6 : 1.5 };
 }
 
 // Speaks with the system voice; resolves with how it ended.
-export async function speakSystemVoice(text, rate, settings) {
-  const { voice, matched } = await findHindiVoice(settings.voiceName, settings.voiceGender);
+export async function speakSystemVoice(text, rate, settings, gender = 'female') {
+  const { voice, pitch } = await findHindiVoice(settings.voiceName, gender);
   if (!voice) return { ok: false, reason: 'novoice' };
   return new Promise((resolve) => {
     chrome.tts.speak(text, {
       voiceName: voice.voiceName,
       lang: voice.lang,
       rate,
-      // No voice of the wanted gender installed: lower the pitch for a deeper, male-like sound.
-      pitch: matched ? 1 : 0.6,
+      pitch,
       enqueue: false,
       onEvent: (ev) => {
         if (['end', 'interrupted', 'cancelled', 'error'].includes(ev.type)) {

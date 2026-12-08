@@ -20,6 +20,7 @@
   input[type=range] { width: 100%; margin: 2px 0 0; }
   .row { display: flex; align-items: center; gap: 6px; margin-top: 10px; }
   .row label { margin: 0; }
+  #rateRow.off { opacity: 0.45; }
   a { display: inline-block; margin-top: 12px; }
   progress { width: 100%; margin-top: 6px; }
 </style>
@@ -29,13 +30,15 @@
 <div id="live"></div>
 <label>Original English volume · मूल आवाज़ <span class="v" id="volV"></span>
   <input id="vol" type="range" min="0" max="100" step="1"></label>
-<label>Hindi voice speed · हिंदी गति <span class="v" id="rateV"></span>
+<label id="rateRow">Hindi voice speed · हिंदी गति <span class="v" id="rateV"></span>
   <input id="rate" type="range" min="0.8" max="1.8" step="0.05"></label>
 <label>Hindi voice · हिंदी आवाज़
   <select id="gender" style="width:100%;padding:4px;font:inherit">
-    <option value="female">Female · महिला</option>
-    <option value="male">Male · पुरुष</option>
+    <option value="auto">Match the speaker · बोलने वाले के अनुसार</option>
+    <option value="female">Always female · महिला</option>
+    <option value="male">Always male · पुरुष</option>
   </select></label>
+<div class="row"><input id="match" type="checkbox"><label for="match">Match speaker's speed and tone · गति और स्वर मिलाएँ</label></div>
 <div class="row"><input id="subs" type="checkbox"><label for="subs">Show Hindi subtitles · हिंदी सबटाइटल</label></div>
 <a href="#" id="opts">Settings · सेटिंग्स</a>
 <script type="module" src="dist/popup.js"></script>

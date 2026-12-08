@@ -1,10 +1,13 @@
 import { translateFree } from './translate.js';
 import * as openai from './providers/openai.js';
 import { fetchHindiSpeech } from './providers/googletts.js';
+import { estimatePitch, genderFromPitch } from './pitch.js';
+import { timeStretch, trimSilence } from './stretch.js';
 
 const MAX_LAG_MS = 12000; // pieces older than this are dropped instead of spoken
 const MAX_PENDING = 3; // recognition backlog limit
 const GPU_START_LIMIT_MS = 45000;
+const BEHIND_MS = 5000; // more lag than this: keep pauses short to catch up
 
 let settings = null;
 let stream = null;
@@ -18,15 +21,18 @@ let pending = []; // audio pieces waiting for recognition
 let recognising = false;
 let ttsQueue = [];
 let speaking = false;
-let currentAudio = null;
+let currentSource = null; // the Hindi audio playing now
+let voiceHz = 0; // measured pitch of the dubbing voice
 let openaiVoiceFailed = false;
 let onlineFailedAt = 0; // when the online voice last failed (retried after a minute)
 let systemSuspect = 0; // system-voice utterances in a row that ended implausibly fast
 let systemBroken = false;
 let previousEnglish = '';
+let lastDetected = ''; // gender of the last speaker whose pitch was clear
+let last = null; // timing and speaker of the sentence spoken before
 let nextId = 1;
 const waiters = new Map();
-const diag = { level: 0, ticks: 0, pieces: 0, spoken: 0, lost: 0, flushes: 0, heard: '', engine: '', log: [] };
+const diag = { level: 0, ticks: 0, pieces: 0, spoken: 0, lost: 0, flushes: 0, heard: '', speaker: '', engine: '', log: [] };
 function note(text) {
   diag.log.push(text);
   if (diag.log.length > 30) diag.log.shift();
@@ -107,13 +113,17 @@ async function pumpRecognition() {
     const gen = generation;
     const t0 = Date.now();
     piece.sec = piece.samples.length / 16000;
+    // Before the samples are handed to the recogniser: whose voice is this?
+    const hz = estimatePitch(piece.samples);
+    lastDetected = genderFromPitch(hz, lastDetected);
+    const gender = settings.speakerVoice === 'auto' ? lastDetected : settings.speakerVoice;
     try {
       const raw =
         settings.mode === 'openai'
           ? await openai.transcribe(piece.samples, settings)
           : await transcribeLocal(piece.samples);
       const english = cleanTranscript(raw);
-      note(`${piece.sec.toFixed(1)}s audio, recognised in ${Date.now() - t0}ms: "${raw}"`);
+      note(`${piece.sec.toFixed(1)}s audio, ${hz ? Math.round(hz) + ' Hz' : 'pitch unclear'} -> ${gender} voice, recognised in ${Date.now() - t0}ms: "${raw}"`);
       // A lone "you" is what Whisper typically invents for noise or music.
       if (gen !== generation || !/[a-z0-9]/i.test(english) || /^you\W*$/i.test(english)) continue;
       const hindi =
@@ -123,8 +133,9 @@ async function pumpRecognition() {
       if (gen !== generation || !hindi) continue;
       previousEnglish = english;
       diag.heard = english;
-      const item = { english, hindi, t: piece.t };
-      if (engine() === 'online' && !settings.simulateVoiceOutage) {
+      diag.speaker = gender + (hz ? ` (${Math.round(hz)} Hz)` : '');
+      const item = { english, hindi, gender, hz, speechSec: Math.max(0.8, piece.sec - 0.3), t: piece.t, origStart: piece.t - piece.sec * 1000, origEnd: piece.t };
+      if (engine(gender) === 'online' && !settings.simulateVoiceOutage) {
         // Fetch the audio now so it is ready when the previous sentence finishes.
         item.audio = fetchHindiSpeech(hindi);
         item.audio.catch(() => undefined);
@@ -148,22 +159,22 @@ function warn(text) {
   send({ type: 'voice-fallback', detail: text });
 }
 
-// Which voice speaks the next sentence.
-function engine() {
+// Which voice speaks a sentence for a speaker of this gender.
+function engine(gender = 'female') {
   if (settings.mode === 'openai' && !openaiVoiceFailed) return 'openai';
   const info = settings.voiceInfo || {};
   const onlineOk = Date.now() - onlineFailedAt > 60000;
-  const wantSystem = settings.voiceEngine === 'system' || (settings.voiceGender === 'male' && info.male);
+  const wantSystem = settings.voiceEngine === 'system' || (gender === 'male' && info.male);
   if (wantSystem && info.any && !systemBroken) return 'system';
   if (onlineOk) return 'online';
   return info.any && !systemBroken ? 'system' : 'none';
 }
 
-async function speakSystem(text, rate) {
+async function speakSystem(text, rate, gender) {
   // The OS voice is driven by the service worker (chrome.tts is not available here).
   const t0 = Date.now();
   const limit = wait(Math.max(8000, text.length * 250));
-  const reply = await Promise.race([chrome.runtime.sendMessage({ target: 'background', type: 'tts-speak', text, rate }), limit]);
+  const reply = await Promise.race([chrome.runtime.sendMessage({ target: 'background', type: 'tts-speak', text, rate, gender }), limit]);
   if (!reply || !reply.ok) return;
   // A voice that cannot read Hindi script skips the words and "finishes" almost at once
   // (it reads only the punctuation). After three of those, stop using it.
@@ -175,48 +186,88 @@ async function speakSystem(text, rate) {
   }
 }
 
-async function playBlob(blob, rate, deeper = false) {
-  const url = URL.createObjectURL(blob);
-  try {
-    await new Promise((resolve, reject) => {
-      const a = new Audio(url);
-      currentAudio = a;
-      if (deeper) {
-        // Male option without a male voice: slower playback with the pitch left to drop.
-        a.preservesPitch = false;
-        a.playbackRate = 0.85;
-      } else {
-        a.playbackRate = rate;
-      }
-      a.onended = resolve;
-      a.onpause = resolve;
-      a.onerror = () => reject(new Error('Could not play the Hindi audio'));
-      a.play().catch(reject);
-    });
-  } finally {
-    currentAudio = null;
-    URL.revokeObjectURL(url);
+const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+
+// MP3 pieces -> one mono track at the audio context's sample rate, silence trimmed.
+async function decodeSpeech(blobs) {
+  const parts = [];
+  let sr = playCtx.sampleRate;
+  for (const blob of blobs) {
+    const buf = await playCtx.decodeAudioData(await blob.arrayBuffer());
+    sr = buf.sampleRate;
+    parts.push(trimSilence(buf.getChannelData(0), sr));
   }
+  const gap = Math.round(sr * 0.08);
+  const samples = new Float32Array(parts.reduce((n, p) => n + p.length, 0) + gap * (parts.length - 1));
+  let at = 0;
+  for (const p of parts) {
+    samples.set(p, at);
+    at += p.length + gap;
+  }
+  return { samples, sr };
+}
+
+function pitchOf(samples, sr) {
+  const step = Math.max(1, Math.round(sr / 16000));
+  const small = new Float32Array(Math.floor(samples.length / step));
+  for (let i = 0; i < small.length; i++) small[i] = samples[i * step];
+  return estimatePitch(small, sr / step);
+}
+
+// Plays Hindi speech shaped to the original sentence: about as long as the speaker
+// took to say it, and with the pitch moved toward the speaker's own.
+async function playMatched(blobs, item, rate, gen) {
+  const { samples, sr } = await decodeSpeech(blobs);
+  if (gen !== generation) return;
+  const dur = samples.length / sr;
+  const hz = pitchOf(samples, sr);
+  if (hz) voiceHz = voiceHz ? voiceHz * 0.7 + hz * 0.3 : hz;
+
+  let tempo = rate;
+  let pitch = item.gender === 'male' ? 0.8 : 1;
+  if (settings.matchSpeaker) {
+    // Faster while sentences are waiting, so the dub does not fall behind.
+    tempo = clamp(dur / item.speechSec, 0.9, 1.6) * (1 + 0.1 * Math.min(ttsQueue.length, 3));
+    if (settings.speakerVoice === 'auto' && item.hz && voiceHz) pitch = clamp(item.hz / voiceHz, 0.68, 1.15);
+  }
+  tempo = Math.min(tempo, 1.8);
+  // Playing at `pitch` speed shifts the pitch but also the length, so first
+  // stretch the audio to the length that makes the result come out right.
+  const factor = pitch / tempo;
+  const shaped = Math.abs(factor - 1) < 0.03 ? samples : timeStretch(samples, factor, sr);
+  const buffer = playCtx.createBuffer(1, shaped.length, sr);
+  buffer.copyToChannel(shaped, 0);
+  note(`voice: ${dur.toFixed(1)} s -> ${(shaped.length / sr / pitch).toFixed(1)} s (original ${item.speechSec.toFixed(1)} s), pitch x${pitch.toFixed(2)}${item.hz ? `, speaker ${Math.round(item.hz)} Hz` : ''}, voice ${Math.round(voiceHz)} Hz`);
+  await new Promise((resolve) => {
+    const src = playCtx.createBufferSource();
+    src.buffer = buffer;
+    src.playbackRate.value = pitch;
+    src.connect(playCtx.destination);
+    src.onended = resolve;
+    currentSource = src;
+    src.start();
+  });
+  currentSource = null;
 }
 
 async function speakOnline(item, rate, gen) {
   if (settings.simulateVoiceOutage) throw new Error('simulated outage');
-  const blobs = await (item.audio || fetchHindiSpeech(item.hindi));
-  for (const blob of blobs) {
-    if (gen !== generation) return;
-    await playBlob(blob, rate, settings.voiceGender === 'male');
-  }
+  await playMatched(await (item.audio || fetchHindiSpeech(item.hindi)), item, rate, gen);
 }
 
 // Speaks one sentence with the current engine; if that engine fails, marks it and
 // tries the next one.
 async function speakItem(item, rate, gen, tries = 0) {
-  const eng = engine();
+  const eng = engine(item.gender);
   diag.engine = eng;
   try {
-    if (eng === 'openai') await playBlob(await openai.speech(item.hindi, settings), rate);
+    if (eng === 'openai') await playMatched([await openai.speech(item.hindi, settings, item.gender)], item, rate, gen);
     else if (eng === 'online') await speakOnline(item, rate, gen);
-    else if (eng === 'system') await speakSystem(item.hindi, rate);
+    else if (eng === 'system') {
+      // The system voice takes a speed directly: fit the sentence into the original's length.
+      const fitted = settings.matchSpeaker ? clamp((item.hindi.length * 0.07) / item.speechSec, 0.9, 1.6) : rate;
+      await speakSystem(item.hindi, fitted, item.gender);
+    }
     else await wait(Math.min(5000, 1200 + item.hindi.length * 50)); // no voice: keep the subtitle readable
   } catch (err) {
     const why = String(err?.message || err);
@@ -247,11 +298,29 @@ async function pumpSpeech() {
     }
     // Speak a little faster while there is a backlog so the dub catches up.
     const rate = Math.min(2, settings.rate + 0.15 * Math.min(ttsQueue.length, 3));
+    // Keep the original rhythm: start this sentence as long after the previous one
+    // as the speaker did, so pauses survive and it is audible who is talking when.
+    // If the Hindi ran longer than the English the pause shrinks instead of adding
+    // lag, and a change of speaker always gets a clear gap.
+    if (last) {
+      const minGap = item.gender !== last.gender ? 500 : 150;
+      const natural = last.speakStart + (item.origStart - last.origStart) - last.speakEnd;
+      const behind = ttsQueue.length > 0 || Date.now() - item.origEnd > BEHIND_MS;
+      const gap = Math.min(1500, Math.max(minGap, natural * (behind ? 0.4 : 0.85)));
+      const waitMs = last.speakEnd + gap - Date.now();
+      if (waitMs > 0) {
+        note(`pause ${Math.round(waitMs)} ms${item.gender !== last.gender ? ' (speaker change)' : ''}`);
+        await wait(waitMs);
+        if (gen !== generation) continue;
+      }
+    }
+    const speakStart = Date.now();
     if (settings.subtitles) {
-      send({ type: 'subtitle', hindi: item.hindi, english: item.english });
+      send({ type: 'subtitle', hindi: item.hindi, english: item.english, gender: item.gender });
     }
     try {
       await speakItem(item, rate, gen);
+      last = { speakStart, speakEnd: Date.now(), origStart: item.origStart, origEnd: item.origEnd, gender: item.gender };
       if (gen === generation) {
         diag.spoken++;
         status('running');
@@ -272,8 +341,11 @@ function flush(reason = '') {
   pending = [];
   ttsQueue = [];
   previousEnglish = '';
+  last = null;
   segmenter?.port.postMessage('reset');
-  currentAudio?.pause();
+  try {
+    currentSource?.stop();
+  } catch {}
 }
 
 // ---------- capture ----------
@@ -338,7 +410,7 @@ function stop() {
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (msg.target !== 'offscreen') return;
   if (msg.type === 'diag') {
-    sendResponse({ ...diag, engineNow: settings ? engine() : '', play: playCtx?.state, analyser: anaCtx?.state, gain: gain?.gain.value, pending: pending.length, queued: ttsQueue.length });
+    sendResponse({ ...diag, engineNow: settings ? diag.engine || engine() : '', play: playCtx?.state, analyser: anaCtx?.state, gain: gain?.gain.value, pending: pending.length, queued: ttsQueue.length });
     return;
   }
   if (msg.type === 'start') {
