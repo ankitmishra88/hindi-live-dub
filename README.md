@@ -7,7 +7,7 @@ watching and speaks it in Hindi, with Hindi subtitles on the YouTube player.
 
 1. **Add a Hindi voice to macOS** (once): System Settings → Accessibility → Spoken Content →
    System Voice → Manage Voices → Hindi → download *Lekha* (or any Hindi voice). Restart Brave.
-2. Unzip `hindi-live-dub.zip`.
+2. Download [`download/hindi-live-dub.zip`](download/hindi-live-dub.zip) from this repository and unzip it.
 3. Open `brave://extensions`, switch on **Developer mode**, click **Load unpacked** and choose
    the unzipped `extension` folder.
 4. Open a YouTube video, click the extension icon (puzzle piece → Hindi Live Dub) and press **Start**.
