@@ -3,3 +3,4 @@ extension/
 *.zip
 test/overlay.png
 !download/*.zip
+test/popup.png

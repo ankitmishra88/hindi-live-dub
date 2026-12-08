@@ -16,7 +16,7 @@
 <h1>Hindi Live Dub settings</h1>
 <fieldset>
   <legend>Mode</legend>
-  <label><input type="radio" name="mode" value="free"> Free: speech recognition on this computer, Google Translate, macOS Hindi voice</label>
+  <label><input type="radio" name="mode" value="free"> Free: speech recognition on this computer, Google Translate, free Hindi voice</label>
   <label><input type="radio" name="mode" value="openai"> OpenAI key: better recognition, translation and a natural Hindi voice (paid per use)</label>
 </fieldset>
 <fieldset>
@@ -28,9 +28,17 @@
       <option value="onnx-community/whisper-small.en">Small: most accurate, needs a fast computer</option>
     </select></label>
   <p class="hint">The model downloads once the first time you press Start (roughly 200 MB for Base, more for Small) and is then kept on your computer.</p>
-  <label>Hindi voice
+  <label>Hindi voice comes from
+    <select id="voiceEngine">
+      <option value="online">Online voice (recommended): Google's Hindi voice, works on every computer</option>
+      <option value="system">This computer's Hindi voice: works offline, needs a Hindi voice installed</option>
+    </select></label>
+  <p class="hint">With the online voice, the Hindi text is sent to Google to be spoken. If it is unavailable the computer's voice is used, and the other way round.</p>
+  <label>Computer's Hindi voice
     <select id="voiceName"><option value="">Automatic (follows the Female / Male choice in the popup)</option></select></label>
   <p class="hint" id="voiceHint"></p>
+  <button id="test" type="button">Test voice · आवाज़ जाँचें</button> <span class="hint" id="testResult"></span>
+  <p class="hint">You should hear a full Hindi sentence. If you hear only words like "comma" or "dot", that voice cannot read Hindi: choose the online voice.</p>
 </fieldset>
 <fieldset>
   <legend>OpenAI mode</legend>

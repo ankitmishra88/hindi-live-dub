@@ -33,13 +33,36 @@ function render() {
   } else {
     line('Dubbing in Hindi · हिंदी में चल रहा है' + (state.device === 'wasm' ? ' (slow mode: no GPU)' : ''));
   }
-  if (state.running && state.warning === 'fallback') {
+  if (state.running && state.warning) {
     statusEl.className = 'warn';
-    line('The OpenAI voice did not work, so the computer\'s Hindi voice is used instead. ' + (state.warningDetail || ''));
+    line(state.warning);
   }
-  if (state.running && state.warning === 'novoice') {
-    statusEl.className = 'warn';
-    line('No Hindi voice is installed, so only subtitles are shown. On macOS: System Settings → Accessibility → Spoken Content → System Voice → Manage Voices → Hindi.');
+  renderLive();
+}
+
+// Live details straight from the audio page: shows that listening is continuous
+// and where sentences are lost.
+let live = null;
+function renderLive() {
+  const el = $('live');
+  el.replaceChildren();
+  if (!state.running || !live || state.status === 'loading' || state.status === 'starting') return;
+  const add = (text) => {
+    const d = document.createElement('div');
+    d.textContent = text;
+    el.appendChild(d);
+  };
+  const bars = Math.min(8, Math.round(Math.sqrt(live.level || 0) * 14));
+  add('Sound: ' + '▮'.repeat(bars) + '▯'.repeat(8 - bars) + (live.level < 0.003 ? '  (silent)' : ''));
+  if (live.heard) add('Heard: ' + live.heard);
+  const voice = { online: 'online voice', system: "computer's voice", openai: 'OpenAI voice', none: 'no voice (subtitles only)' }[live.engineNow] || '';
+  add(`Pieces heard ${live.pieces} · spoken ${live.spoken} · skipped ${live.lost} · cleared by pause/jump ${live.flushes}`);
+  if (voice) add('Voice: ' + voice);
+}
+async function pollLive() {
+  if (state.running) {
+    live = await chrome.runtime.sendMessage({ target: 'offscreen', type: 'diag' }).catch(() => null);
+    renderLive();
   }
 }
 
@@ -71,6 +94,8 @@ async function init() {
 
   state = (await chrome.storage.session.get('state')).state || state;
   render();
+  pollLive();
+  setInterval(pollLive, 1000);
   chrome.storage.session.onChanged.addListener((changes) => {
     if (changes.state) {
       state = changes.state.newValue || { running: false };

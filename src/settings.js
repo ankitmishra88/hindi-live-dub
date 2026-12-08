@@ -4,6 +4,7 @@ export const DEFAULTS = {
   rate: 1.1,
   subtitles: true,
   whisperModel: 'onnx-community/whisper-base.en',
+  voiceEngine: 'online', // 'online' (Google voice) | 'system' (operating system voice)
   voiceName: '',
   voiceGender: 'female', // 'female' | 'male'
   openaiKey: '',
@@ -11,6 +12,7 @@ export const DEFAULTS = {
   translateModel: 'gpt-6-luna',
   ttsModel: 'gpt-4o-mini-tts',
   ttsVoice: 'marin',
+  simulateVoiceOutage: false, // test only: makes the online voice fail
 };
 
 export async function loadSettings() {

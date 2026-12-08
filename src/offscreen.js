@@ -1,5 +1,6 @@
 import { translateFree } from './translate.js';
 import * as openai from './providers/openai.js';
+import { fetchHindiSpeech } from './providers/googletts.js';
 
 const MAX_LAG_MS = 12000; // pieces older than this are dropped instead of spoken
 const MAX_PENDING = 3; // recognition backlog limit
@@ -19,10 +20,13 @@ let ttsQueue = [];
 let speaking = false;
 let currentAudio = null;
 let openaiVoiceFailed = false;
+let onlineFailedAt = 0; // when the online voice last failed (retried after a minute)
+let systemSuspect = 0; // system-voice utterances in a row that ended implausibly fast
+let systemBroken = false;
 let previousEnglish = '';
 let nextId = 1;
 const waiters = new Map();
-const diag = { level: 0, ticks: 0, pieces: 0, log: [] };
+const diag = { level: 0, ticks: 0, pieces: 0, spoken: 0, lost: 0, flushes: 0, heard: '', engine: '', log: [] };
 function note(text) {
   diag.log.push(text);
   if (diag.log.length > 30) diag.log.shift();
@@ -118,7 +122,14 @@ async function pumpRecognition() {
           : await translateFree(english);
       if (gen !== generation || !hindi) continue;
       previousEnglish = english;
-      ttsQueue.push({ english, hindi, t: piece.t });
+      diag.heard = english;
+      const item = { english, hindi, t: piece.t };
+      if (engine() === 'online' && !settings.simulateVoiceOutage) {
+        // Fetch the audio now so it is ready when the previous sentence finishes.
+        item.audio = fetchHindiSpeech(hindi);
+        item.audio.catch(() => undefined);
+      }
+      ttsQueue.push(item);
       pumpSpeech();
     } catch (err) {
       note('error: ' + String(err?.message || err));
@@ -132,23 +143,51 @@ async function pumpRecognition() {
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
+function warn(text) {
+  note('warning: ' + text);
+  send({ type: 'voice-fallback', detail: text });
+}
+
+// Which voice speaks the next sentence.
+function engine() {
+  if (settings.mode === 'openai' && !openaiVoiceFailed) return 'openai';
+  const info = settings.voiceInfo || {};
+  const onlineOk = Date.now() - onlineFailedAt > 60000;
+  const wantSystem = settings.voiceEngine === 'system' || (settings.voiceGender === 'male' && info.male);
+  if (wantSystem && info.any && !systemBroken) return 'system';
+  if (onlineOk) return 'online';
+  return info.any && !systemBroken ? 'system' : 'none';
+}
+
 async function speakSystem(text, rate) {
   // The OS voice is driven by the service worker (chrome.tts is not available here).
+  const t0 = Date.now();
   const limit = wait(Math.max(8000, text.length * 250));
   const reply = await Promise.race([chrome.runtime.sendMessage({ target: 'background', type: 'tts-speak', text, rate }), limit]);
-  if (reply && reply.ok === false && reply.reason === 'novoice') {
-    await wait(Math.min(5000, 1200 + text.length * 50)); // keep the subtitle readable
+  if (!reply || !reply.ok) return;
+  // A voice that cannot read Hindi script skips the words and "finishes" almost at once
+  // (it reads only the punctuation). After three of those, stop using it.
+  const expected = (text.length * 65) / rate;
+  if (text.length >= 20) systemSuspect = Date.now() - t0 < expected * 0.25 ? systemSuspect + 1 : 0;
+  if (systemSuspect >= 3) {
+    systemBroken = true;
+    warn("The computer's voice is not reading Hindi (it finishes sentences instantly), so the online Hindi voice is used instead.");
   }
 }
 
-async function speakOpenAI(text, rate) {
-  const blob = await openai.speech(text, settings);
+async function playBlob(blob, rate, deeper = false) {
   const url = URL.createObjectURL(blob);
   try {
     await new Promise((resolve, reject) => {
       const a = new Audio(url);
       currentAudio = a;
-      a.playbackRate = rate;
+      if (deeper) {
+        // Male option without a male voice: slower playback with the pitch left to drop.
+        a.preservesPitch = false;
+        a.playbackRate = 0.85;
+      } else {
+        a.playbackRate = rate;
+      }
       a.onended = resolve;
       a.onpause = resolve;
       a.onerror = () => reject(new Error('Could not play the Hindi audio'));
@@ -160,6 +199,41 @@ async function speakOpenAI(text, rate) {
   }
 }
 
+async function speakOnline(item, rate, gen) {
+  if (settings.simulateVoiceOutage) throw new Error('simulated outage');
+  const blobs = await (item.audio || fetchHindiSpeech(item.hindi));
+  for (const blob of blobs) {
+    if (gen !== generation) return;
+    await playBlob(blob, rate, settings.voiceGender === 'male');
+  }
+}
+
+// Speaks one sentence with the current engine; if that engine fails, marks it and
+// tries the next one.
+async function speakItem(item, rate, gen, tries = 0) {
+  const eng = engine();
+  diag.engine = eng;
+  try {
+    if (eng === 'openai') await playBlob(await openai.speech(item.hindi, settings), rate);
+    else if (eng === 'online') await speakOnline(item, rate, gen);
+    else if (eng === 'system') await speakSystem(item.hindi, rate);
+    else await wait(Math.min(5000, 1200 + item.hindi.length * 50)); // no voice: keep the subtitle readable
+  } catch (err) {
+    const why = String(err?.message || err);
+    if (eng === 'openai') {
+      openaiVoiceFailed = true;
+      warn(`The OpenAI voice did not work (${why}), so the free Hindi voice is used instead.`);
+    } else if (eng === 'online') {
+      onlineFailedAt = Date.now();
+      item.audio = null;
+      warn(`The online Hindi voice did not answer (${why}). Using the computer's Hindi voice if there is one; it is tried again in a minute.`);
+    } else {
+      throw err;
+    }
+    if (gen === generation && tries < 2) await speakItem(item, rate, gen, tries + 1);
+  }
+}
+
 async function pumpSpeech() {
   if (speaking) return;
   speaking = true;
@@ -167,6 +241,7 @@ async function pumpSpeech() {
     const item = ttsQueue.shift();
     const gen = generation;
     if (Date.now() - item.t > MAX_LAG_MS) {
+      diag.lost++;
       note('dropped (too far behind): ' + item.english);
       continue;
     }
@@ -176,19 +251,11 @@ async function pumpSpeech() {
       send({ type: 'subtitle', hindi: item.hindi, english: item.english });
     }
     try {
-      if (settings.mode === 'openai' && !openaiVoiceFailed) {
-        try {
-          await speakOpenAI(item.hindi, rate);
-        } catch (err) {
-          // OpenAI's speech endpoint is unavailable: use the computer's Hindi voice from now on.
-          openaiVoiceFailed = true;
-          send({ type: 'voice-fallback', detail: String(err?.message || err) });
-          if (gen === generation) await speakSystem(item.hindi, rate);
-        }
-      } else {
-        await speakSystem(item.hindi, rate);
+      await speakItem(item, rate, gen);
+      if (gen === generation) {
+        diag.spoken++;
+        status('running');
       }
-      if (gen === generation) status('running');
     } catch (err) {
       if (gen === generation) status('error', String(err?.message || err));
     }
@@ -196,7 +263,11 @@ async function pumpSpeech() {
   speaking = false;
 }
 
-function flush() {
+function flush(reason = '') {
+  if (reason) {
+    diag.flushes++;
+    note('cleared: ' + reason);
+  }
   generation++;
   pending = [];
   ttsQueue = [];
@@ -247,6 +318,7 @@ async function start(streamId, s) {
     pending.push({ samples: e.data.samples, t: Date.now() });
     while (pending.length > MAX_PENDING) {
       pending.shift(); // recognition cannot keep up: skip ahead
+      diag.lost++;
       note('skipped a piece (recognition backlog)');
     }
     pumpRecognition();
@@ -266,7 +338,7 @@ function stop() {
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (msg.target !== 'offscreen') return;
   if (msg.type === 'diag') {
-    sendResponse({ ...diag, play: playCtx?.state, analyser: anaCtx?.state, gain: gain?.gain.value, pending: pending.length, queued: ttsQueue.length });
+    sendResponse({ ...diag, engineNow: settings ? engine() : '', play: playCtx?.state, analyser: anaCtx?.state, gain: gain?.gain.value, pending: pending.length, queued: ttsQueue.length });
     return;
   }
   if (msg.type === 'start') {
@@ -277,7 +349,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   } else if (msg.type === 'stop') {
     stop();
   } else if (msg.type === 'flush') {
-    flush();
+    flush(msg.reason || 'pause or seek');
   } else if (msg.type === 'settings' && settings) {
     Object.assign(settings, msg.patch);
     if (gain && 'originalVolume' in msg.patch) gain.gain.value = settings.originalVolume;

@@ -29,9 +29,9 @@ function clear() {
   box?.classList.remove('hld-show');
 }
 
-function flush() {
+function flush(reason) {
   try {
-    chrome.runtime.sendMessage({ target: 'background', type: 'flush' }).catch(() => undefined);
+    chrome.runtime.sendMessage({ target: 'background', type: 'flush', reason }).catch(() => undefined);
   } catch {
     // extension was reloaded; this page needs a refresh to reconnect
   }
@@ -43,14 +43,37 @@ chrome.runtime.onMessage.addListener((msg) => {
 });
 
 // Media events do not bubble, so listen in the capture phase.
-for (const type of ['pause', 'seeking']) {
-  document.addEventListener(
-    type,
-    (e) => {
-      // At the natural end of a video let the last Hindi sentences finish.
-      if (e.target instanceof HTMLVideoElement && !e.target.ended) flush();
-    },
-    true
-  );
-}
-document.addEventListener('yt-navigate-start', flush);
+// Players fire pause and seeking for their own reasons (buffering, ads, keeping up
+// with a live broadcast), so only clear the Hindi queue for what the viewer did.
+const isVideo = (e) => e.target instanceof HTMLVideoElement;
+let lastTime = 0;
+let pauseTimer = null;
+
+// A jump is detected from the playback position itself rather than from "seeking"
+// events, whose timing differs between players.
+document.addEventListener(
+  'timeupdate',
+  (e) => {
+    if (!isVideo(e)) return;
+    const v = e.target;
+    const delta = v.currentTime - lastTime;
+    lastTime = v.currentTime;
+    if (!Number.isFinite(v.duration)) return; // live broadcast: the player repositions itself
+    if (delta < -1 || delta > 3) flush('jump in the video');
+  },
+  true
+);
+document.addEventListener(
+  'pause',
+  (e) => {
+    if (!isVideo(e)) return;
+    const v = e.target;
+    clearTimeout(pauseTimer);
+    // Only a pause that lasts counts; at the natural end let the last sentences finish.
+    pauseTimer = setTimeout(() => {
+      if (v.paused && !v.ended && v.isConnected) flush('video paused');
+    }, 500);
+  },
+  true
+);
+document.addEventListener('yt-navigate-start', () => flush('new video'));

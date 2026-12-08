@@ -1,4 +1,5 @@
 import { loadSettings } from './settings.js';
+import { hindiVoices, voiceGender, speakSystemVoice } from './voices.js';
 
 const OFFSCREEN_URL = 'offscreen.html';
 
@@ -29,27 +30,6 @@ function toTab(tabId, msg) {
   chrome.tabs.sendMessage(tabId, msg).catch(() => undefined);
 }
 
-const MALE = /neel|rishi|hemant|madhur|ravi|\bmale\b|पुरुष/i;
-const FEMALE = /lekha|kiyara|swara|kalpana|heera|female|महिला/i;
-function voiceGender(v) {
-  if (v.gender === 'male' || v.gender === 'female') return v.gender;
-  if (FEMALE.test(v.voiceName)) return 'female';
-  if (MALE.test(v.voiceName)) return 'male';
-  return '';
-}
-
-// Picks the Hindi voice: the one chosen in Settings, else one of the wanted gender,
-// else any Hindi voice. `matched` says whether the gender wish was met.
-async function findHindiVoice(preferred, gender = 'female') {
-  const voices = await chrome.tts.getVoices();
-  const hindi = voices.filter((v) => (v.lang || '').toLowerCase().startsWith('hi'));
-  const chosen = hindi.find((v) => v.voiceName === preferred);
-  if (chosen) return { voice: chosen, matched: true };
-  const byGender = hindi.find((v) => voiceGender(v) === gender);
-  if (byGender) return { voice: byGender, matched: true };
-  return { voice: hindi[0] || null, matched: gender === 'female' };
-}
-
 async function stop(statusPatch = { status: 'stopped', detail: '' }) {
   const state = await getState();
   chrome.tts.stop();
@@ -64,9 +44,11 @@ async function stop(statusPatch = { status: 'stopped', detail: '' }) {
 async function start(tabId, streamId) {
   await stop();
   const settings = await loadSettings();
+  const hindi = await hindiVoices();
+  settings.voiceInfo = { any: hindi.length > 0, male: hindi.some((v) => voiceGender(v) === 'male') };
   let warning = '';
-  if (settings.mode === 'free' && !(await findHindiVoice(settings.voiceName)).voice) {
-    warning = 'novoice';
+  if (settings.mode === 'free' && settings.voiceEngine === 'system' && !hindi.length) {
+    warning = 'No Hindi voice is installed on this computer, so the online Hindi voice is used. To add one on macOS: System Settings → Accessibility → Spoken Content → System Voice → Manage Voices → Hindi.';
   }
   await chrome.offscreen.createDocument({
     url: OFFSCREEN_URL,
@@ -78,25 +60,7 @@ async function start(tabId, streamId) {
 }
 
 async function speak(text, rate, sendResponse) {
-  const settings = await loadSettings();
-  const { voice, matched } = await findHindiVoice(settings.voiceName, settings.voiceGender);
-  if (!voice) {
-    sendResponse({ ok: false, reason: 'novoice' });
-    return;
-  }
-  chrome.tts.speak(text, {
-    voiceName: voice.voiceName,
-    lang: voice.lang,
-    rate,
-    // No voice of the wanted gender installed: lower the pitch for a deeper, male-like sound.
-    pitch: matched ? 1 : 0.6,
-    enqueue: false,
-    onEvent: (ev) => {
-      if (['end', 'interrupted', 'cancelled', 'error'].includes(ev.type)) {
-        sendResponse({ ok: ev.type === 'end', reason: ev.type });
-      }
-    },
-  });
+  sendResponse(await speakSystemVoice(text, rate, await loadSettings()));
 }
 
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
@@ -126,7 +90,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       setState({ device: msg.device });
       return;
     case 'voice-fallback':
-      setState({ warning: 'fallback', warningDetail: msg.detail });
+      setState({ warning: msg.detail });
       return;
     case 'failed':
       stateChain.then(() => getState()).then((state) => stop({ status: 'error', detail: state.detail }));
@@ -145,7 +109,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       getState().then((state) => {
         if (!state.running || sender.tab?.id !== state.tabId) return;
         chrome.tts.stop();
-        toOffscreen({ type: 'flush' });
+        toOffscreen({ type: 'flush', reason: msg.reason });
         toTab(state.tabId, { type: 'clear' });
       });
       return;

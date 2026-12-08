@@ -8,9 +8,11 @@ watching and speaks it in Hindi, with Hindi subtitles on the YouTube player.
 Works in Brave, Chrome or Edge on a desktop computer (macOS, Windows or Linux).
 The steps below use Brave on macOS; other browsers differ only in the extensions address.
 
-### Step 1: Add a Hindi voice to your computer (once)
+### Step 1 (optional): Add a Hindi voice to your computer
 
-The free mode speaks with the Hindi voice built into your operating system.
+By default the extension speaks with an online Hindi voice and needs nothing installed, so you can
+skip this step. Add a system voice if you want it to work as a backup, want a male voice, or prefer
+not to send the Hindi text to Google for speaking.
 
 **macOS**
 
@@ -21,9 +23,6 @@ The free mode speaks with the Hindi voice built into your operating system.
 
 **Windows**: Settings → Time & language → Language & region → Add a language → Hindi, with
 **Text-to-speech** ticked. Then restart the browser.
-
-You can skip this step if you only use OpenAI mode. Without any Hindi voice the extension still shows
-Hindi subtitles, but says nothing.
 
 ### Step 2: Download the extension
 
@@ -63,7 +62,9 @@ Hindi subtitles, but says nothing.
 
 | Problem | What to do |
 |---|---|
-| Subtitles appear but no Hindi voice | No Hindi voice is installed, or Brave was not restarted after installing it. Repeat Step 1, then quit and reopen Brave. |
+| Voice says only words like "comma", "dot", "stop" | The computer's voice cannot read Hindi. Open **Settings**, choose *Online voice*, press **Test voice**, then Save. Version 1.1 also switches by itself after three such sentences. |
+| Subtitles appear but no Hindi voice | Open **Settings** and press **Test voice**. With *Online voice* it needs internet access to Google; with the computer's voice a Hindi voice must be installed (Step 1) and Brave restarted. |
+| Nothing happens on a video | Open the popup: *Sound* should move and *Pieces heard* should grow. If *cleared by pause/jump* keeps growing, or *Sound* stays silent, report those numbers. |
 | Popup says *slow mode: no GPU* and the voice falls far behind | Choose the *Tiny* model in **Settings**, or close other heavy tabs. |
 | Error mentioning the translation service | Google's free translation endpoint is rate-limiting. Wait a minute and press Start again. |
 | No subtitles on YouTube | Reload the YouTube tab once after installing or updating the extension. |
@@ -72,23 +73,28 @@ Hindi subtitles, but says nothing.
 
 ## Using it
 
+- The popup shows what it is doing while it runs: the sound level, the last English sentence it
+  heard, and how many pieces were spoken, skipped, or cleared by a pause or jump.
 - **Original English volume**: how loud the original sound stays under the Hindi voice.
-- **Hindi voice (Female / Male)**: uses an installed Hindi voice of that kind. If no male Hindi voice
-  is installed, the available voice is played at a lower pitch instead. You can also pick an exact
-  voice in Settings.
+- **Hindi voice (Female / Male)**: Female uses the online voice. Male uses a male Hindi system voice
+  if one is installed; otherwise the online voice is played deeper and about 15% slower.
 - **Hindi voice speed**: the voice also speeds up by itself when it falls behind.
-- Pausing or jumping in the video stops the Hindi voice; it resumes with what is said next.
+- Pausing, or jumping more than a few seconds in a recorded video, stops the Hindi voice; it resumes
+  with what is said next. On live streams only pausing does this.
 - The Hindi voice runs a few seconds behind the picture. That is unavoidable when translating live speech.
 - It works on any tab with sound; subtitles appear only on youtube.com.
 
 ## Settings
 
 - **Free mode** (default): speech is recognised on your computer (Whisper), translated with
-  Google Translate's public endpoint, and spoken by the macOS Hindi voice. Nothing to pay.
+  Google Translate's public endpoint, and spoken by a free Hindi voice. Nothing to pay.
   The recognised English text is sent to Google for translation.
+- **Hindi voice comes from**: *Online voice* (default, Google's Hindi voice, the Hindi text is sent
+  to Google) or *This computer's Hindi voice* (offline). If one is unavailable the other is used.
+- **Test voice**: speaks a Hindi sentence with the chosen voice. You should hear a full sentence.
 - **OpenAI mode**: paste your own API key for better recognition and translation. Audio pieces
   and text are sent to OpenAI and billed to your account. The model names are editable because
-  OpenAI renames them over time. If OpenAI's voice call fails, the macOS Hindi voice is used.
+  OpenAI renames them over time. If OpenAI's voice call fails, the free Hindi voice is used.
 
 ## Build from source
 
@@ -101,7 +107,8 @@ node build.mjs
 ```
 
 The loadable extension is written to `extension/`. `node build.mjs --test` plus
-`node test/run.mjs` runs the end-to-end test in headless Chromium.
+`node test/run.mjs` runs the end-to-end test in headless Chromium
+(`SCENARIO=online|online-fail|system|system-fast|events|events-live`).
 
 ## Known limits
 

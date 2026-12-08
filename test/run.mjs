@@ -1,77 +1,125 @@
-import { createRequire } from 'node:module'; const { chromium } = createRequire(import.meta.url)('playwright');
+// End-to-end test in headless Chromium. Build first with: node build.mjs --test
+// Scenarios (env SCENARIO): online (default) | online-fail | system | system-fast | events | events-live
+import { createRequire } from 'node:module';
+const { chromium } = createRequire(import.meta.url)('playwright');
 import http from 'node:http';
 import { readFileSync, rmSync } from 'node:fs';
 import path from 'node:path';
+
+const scenario = process.env.SCENARIO || 'online';
 const root = path.resolve('test/site');
 const srv = http.createServer((q, r) => {
   const f = path.join(root, q.url === '/' ? 'index.html' : q.url.split('?')[0]);
-  try { const b = readFileSync(f); r.writeHead(200, {'content-type': f.endsWith('.html') ? 'text/html' : 'audio/wav', 'accept-ranges':'bytes'}); r.end(b); } catch { r.writeHead(404); r.end(); }
+  try {
+    const b = readFileSync(f);
+    const type = f.endsWith('.html') ? 'text/html' : 'audio/wav';
+    if (q.url.includes('live=1')) {
+      // No length and no ranges: the browser reports an infinite duration, like a live broadcast.
+      r.writeHead(200, { 'content-type': type });
+      r.end(b);
+    } else if (q.headers.range) {
+      const m = /bytes=(\d*)-(\d*)/.exec(q.headers.range);
+      const start = m[1] ? Number(m[1]) : 0;
+      const end = m[2] ? Math.min(Number(m[2]), b.length - 1) : b.length - 1;
+      r.writeHead(206, { 'content-type': type, 'accept-ranges': 'bytes', 'content-range': `bytes ${start}-${end}/${b.length}`, 'content-length': end - start + 1 });
+      r.end(b.subarray(start, end + 1));
+    } else {
+      r.writeHead(200, { 'content-type': type, 'accept-ranges': 'bytes', 'content-length': b.length });
+      r.end(b);
+    }
+  } catch {
+    r.writeHead(404);
+    r.end();
+  }
 }).listen(80);
 const ext = path.resolve('extension');
 const launch = async (extra = []) => {
-  const dir = '/tmp/claude-0/s/078555850359/scratchpad/profile';
+  const dir = (process.env.TMPDIR || '/tmp') + '/hld-profile';
   rmSync(dir, { recursive: true, force: true });
-  return chromium.launchPersistentContext(dir, { channel: 'chromium', headless: true, ignoreDefaultArgs: ['--mute-audio'],
-    args: [`--disable-extensions-except=${ext}`, `--load-extension=${ext}`, '--autoplay-policy=no-user-gesture-required', ...extra] });
+  return chromium.launchPersistentContext(dir, {
+    channel: 'chromium',
+    headless: true,
+    ignoreDefaultArgs: ['--mute-audio'],
+    args: [`--disable-extensions-except=${ext}`, `--load-extension=${ext}`, '--autoplay-policy=no-user-gesture-required', ...extra],
+  });
 };
 let ctx = await launch();
-let sw = ctx.serviceWorkers()[0] || await ctx.waitForEvent('serviceworker');
+let sw = ctx.serviceWorkers()[0] || (await ctx.waitForEvent('serviceworker'));
 const id = sw.url().split('/')[2];
 await ctx.close();
-ctx = await launch([`--allowlisted-extension-id=${id}`]);
-sw = ctx.serviceWorkers()[0] || await ctx.waitForEvent('serviceworker');
-const log = (...a) => console.log(`[${((Date.now() - t0) / 1000).toFixed(1)}s]`, ...a);
+ctx = await launch([`--allowlisted-extension-id=${id}`]); // lets the test capture a tab without a toolbar click
+sw = ctx.serviceWorkers()[0] || (await ctx.waitForEvent('serviceworker'));
 const t0 = Date.now();
-// record tts requests and subtitle messages in the service worker
-await sw.evaluate(([NOVOICE, VOICES, GENDER]) => {
-  if (GENDER) chrome.storage.local.set({ voiceGender: GENDER });
-  self.__tts = []; self.__subs = []; self.__stops = 0;
-  const speak = chrome.tts.speak.bind(chrome.tts);
-  chrome.tts.speak = (text, opts) => { self.__tts.push({ text, rate: opts.rate, voice: opts.voiceName, pitch: opts.pitch }); setTimeout(() => opts.onEvent({ type: 'end' }), 1500); };
-  if (!NOVOICE) chrome.tts.getVoices = async () => JSON.parse(VOICES);
-  const stop = chrome.tts.stop.bind(chrome.tts); chrome.tts.stop = () => { self.__stops++; stop(); };
-  chrome.runtime.onMessage.addListener((m) => { if (m.type === 'subtitle') self.__subs.push(m.hindi + ' | ' + m.english); });
-}, [!!process.env.NOVOICE, process.env.VOICES || '[{"voiceName":"Lekha","lang":"hi-IN"}]', process.env.GENDER || '']);
+const log = (...a) => console.log(`[${((Date.now() - t0) / 1000).toFixed(1)}s]`, ...a);
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// Stand-in for the operating system voice: records requests, "finishes" after ttsMs.
+await sw.evaluate(async ([settings, ttsMs]) => {
+  await chrome.storage.local.set(settings);
+  self.__tts = [];
+  chrome.tts.speak = (text, opts) => {
+    self.__tts.push({ text, voice: opts.voiceName, pitch: opts.pitch });
+    setTimeout(() => opts.onEvent({ type: 'end' }), ttsMs);
+  };
+  chrome.tts.getVoices = async () => [{ voiceName: 'Lekha', lang: 'hi-IN' }];
+}, [{ voiceEngine: scenario.startsWith('system') ? 'system' : 'online', simulateVoiceOutage: scenario === 'online-fail' }, scenario === 'system-fast' ? 60 : 1500]);
+
 const page = await ctx.newPage();
-page.on('console', (m) => log('page:', m.text()));
 await page.goto('http://localhost/');
+if (scenario === 'events-live') await page.evaluate(() => { document.getElementById('v').src = 'jfk.wav?live=1'; });
 const tabId = await sw.evaluate(async () => (await chrome.tabs.query({ active: true, lastFocusedWindow: true }))[0].id);
-await new Promise(r=>setTimeout(r,1500)); console.log('tabs', JSON.stringify(await sw.evaluate(async () => (await chrome.tabs.query({})).map(t => ({id:t.id, active:t.active, audible:t.audible, idx:t.index, muted:t.mutedInfo})))), 'chosen', tabId);
 const popup = await ctx.newPage();
-popup.on('console', (m) => log('popup:', m.text()));
 await popup.goto(`chrome-extension://${id}/popup.html?tabId=${tabId}`);
 await popup.click('#toggle');
-ctx.on('page', (p) => p.on('console', (m) => log('ctx:', m.text())));
-let last = '';
-for (let i = 0; i < 150; i++) {
-  await new Promise((r) => setTimeout(r, 1000));
-  const st = await sw.evaluate(async () => ({ state: (await chrome.storage.session.get('state')).state, tts: self.__tts.length, subs: self.__subs.length }));
-  if (0) log('diag', JSON.stringify(await sw.evaluate(() => chrome.runtime.sendMessage({ target: 'offscreen', type: 'diag' }).catch((e) => String(e)))), 'video t', await page.evaluate(() => [v.currentTime, v.paused, v.readyState]));
-  if (i > 45) break;
-  if (st.state?.status === 'running' && !globalThis.played) { globalThis.played = true; await page.evaluate(() => document.getElementById('v').play()); }
-  const s = JSON.stringify(st);
-  if (s !== last) { log(s); last = s; }
-  if (st.tts >= 2) break;
+const state = () => sw.evaluate(async () => (await chrome.storage.session.get('state')).state);
+const diag = () => sw.evaluate(() => chrome.runtime.sendMessage({ target: 'offscreen', type: 'diag' }).catch(() => null));
+for (let i = 0; i < 120 && (await state())?.status !== 'running'; i++) await sleep(500);
+log('ready:', JSON.stringify(await state()));
+
+const playClip = async () => {
+  await page.evaluate(() => { const v = document.getElementById('v'); v.currentTime = 0; return v.play(); });
+  await page.waitForFunction(() => document.getElementById('v').ended, null, { timeout: 30000 });
+};
+const drain = async () => { for (let i = 0; i < 40; i++) { await sleep(500); const d = await diag(); if (d && !d.pending && !d.queued && d.spoken + d.lost >= d.pieces - 1) break; } await sleep(1500); };
+
+if (scenario.startsWith('events')) {
+  const flushes = async () => (await diag()).flushes;
+  const fire = (fn) => page.evaluate(fn);
+  await page.evaluate(() => document.getElementById('v').play());
+  await sleep(1500);
+  const r = {};
+  const dur0 = await page.evaluate(() => document.getElementById('v').duration);
+  let base = await flushes();
+  await fire(() => { const v = document.getElementById('v'); v.pause(); setTimeout(() => v.play(), 150); });
+  await sleep(1200); r['short pause blip'] = (await flushes()) - base; base = await flushes();
+  await fire(() => { const v = document.getElementById('v'); v.currentTime += 1; });
+  await sleep(1200); r['1 s jump'] = (await flushes()) - base; base = await flushes();
+  await fire(() => { const v = document.getElementById('v'); v.currentTime = 0.5; });
+  await sleep(1200); r['jump back'] = (await flushes()) - base; base = await flushes();
+  await fire(() => { const v = document.getElementById('v'); v.currentTime += 6; });
+  await sleep(1200); r['6 s jump'] = (await flushes()) - base; base = await flushes();
+  await fire(() => document.getElementById('v').pause());
+  await sleep(1200); r['real pause'] = (await flushes()) - base;
+  log(`duration at start: ${dur0}; flush counts (expected ${scenario === 'events' ? '0,0,1,1,1' : '0,0,0,0,1'}):`, JSON.stringify(r));
+} else {
+  await playClip();
+  await drain();
+  if (scenario === 'system-fast') { await playClip(); await drain(); }
+  const d = await diag();
+  log('diag:', JSON.stringify({ ...d, log: undefined }));
+  log('log:\n  ' + d.log.join('\n  '));
+  log('system-voice requests:', JSON.stringify(await sw.evaluate(() => self.__tts.map((t) => t.text.slice(0, 40)))));
+  log('state warning:', (await state()).warning || '(none)');
+  await page.bringToFront();
+  log('overlay:', await page.evaluate(() => document.querySelector('#hld-subtitle')?.textContent));
+  await popup.bringToFront();
+  await sleep(1200);
+  log('popup:\n' + (await popup.innerText('#status')) + '\n' + (await popup.innerText('#live')));
+  await popup.screenshot({ path: 'test/popup.png' });
 }
-log('LOG', JSON.stringify((await sw.evaluate(() => chrome.runtime.sendMessage({ target: 'offscreen', type: 'diag' }))).log, null, 1));
-log('TTS', JSON.stringify(await sw.evaluate(() => self.__tts), null, 1));
-log('SUBS', JSON.stringify(await sw.evaluate(() => self.__subs), null, 1));
-await page.bringToFront();
-log('overlay:', await page.evaluate(() => { const b = document.querySelector('#hld-subtitle'); return b ? { cls: b.className, parent: b.parentElement.id, text: b.textContent } : null; }));
-await page.screenshot({ path: 'test/overlay.png' });
-// volume slider -> gain
 await popup.bringToFront();
-await popup.fill('#vol', '40'); await popup.dispatchEvent('#vol', 'input');
-log('gain now', (await sw.evaluate(() => chrome.runtime.sendMessage({ target: 'offscreen', type: 'diag' }))).gain, 'popup status:', JSON.stringify(await popup.innerText('#status')));
-log('stored volume', await sw.evaluate(async () => (await chrome.storage.local.get('originalVolume')).originalVolume));
-// pause -> flush
-const before = await sw.evaluate(() => self.__stops);
-await page.evaluate(() => { const v = document.getElementById('v'); v.currentTime = 2; });
-await new Promise((r) => setTimeout(r, 800));
-log('tts.stop calls after pause:', (await sw.evaluate(() => self.__stops)) - before, 'overlay cls:', await page.evaluate(() => document.querySelector('#hld-subtitle')?.className));
-// stop
 await popup.click('#toggle');
-await new Promise((r) => setTimeout(r, 1000));
-log('after stop', JSON.stringify(await sw.evaluate(async () => ({ state: (await chrome.storage.session.get('state')).state, off: (await chrome.runtime.getContexts({ contextTypes: ['OFFSCREEN_DOCUMENT'] })).length }))));
-log('popup text:', await popup.innerText('body'));
-await ctx.close(); srv.close();
+await sleep(800);
+log('after stop running =', (await state()).running);
+await ctx.close();
+srv.close();
