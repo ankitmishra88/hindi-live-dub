@@ -1,0 +1,24 @@
+import { createRequire } from 'node:module'; const { chromium } = createRequire(import.meta.url)('playwright');
+import path from 'node:path'; import { rmSync } from 'node:fs';
+const ext = path.resolve('extension');
+const dir = '/tmp/claude-0/s/078555850359/scratchpad/profile2'; rmSync(dir, { recursive: true, force: true });
+const ctx = await chromium.launchPersistentContext(dir, { channel: 'chromium', headless: true, args: [`--disable-extensions-except=${ext}`, `--load-extension=${ext}`, '--enable-unsafe-webgpu', '--enable-features=Vulkan', '--use-vulkan=swiftshader', '--use-angle=swiftshader', '--ignore-gpu-blocklist'] });
+const sw = ctx.serviceWorkers()[0] || await ctx.waitForEvent('serviceworker');
+const id = sw.url().split('/')[2];
+const p = await ctx.newPage();
+const t0 = Date.now(); const log = (...a) => console.log(`[${((Date.now() - t0) / 1000).toFixed(1)}s]`, ...a);
+p.on('console', (m) => log('c:', m.text().slice(0, 600)));
+p.on('pageerror', (e) => log('pageerror', e.message));
+p.on('worker', (w) => { log('worker', w.url()); });
+await p.goto(`chrome-extension://${id}/options.html`);
+const r = await p.evaluate(() => new Promise((res) => {
+  console.log('isolated', crossOriginIsolated, 'gpu', !!navigator.gpu, 'cores', navigator.hardwareConcurrency);
+  const w = new Worker('dist/stt-worker.js', { type: 'module' });
+  let n = 0;
+  w.onmessage = (e) => { if (e.data.type !== 'progress' || n++ % 400 === 0) console.log('msg', JSON.stringify(e.data).slice(0, 300)); if (e.data.type === 'ready') { const s = new Float32Array(16000 * 5).map((_, i) => Math.sin(i / 7) * 0.1); console.log('ready at', performance.now()); const t = performance.now(); w.postMessage({ type: 'transcribe', id: 1, samples: s }); } if (e.data.type === 'result' || e.data.type === 'error') res(e.data); };
+  w.onerror = (e) => res('werr ' + e.message);
+  w.postMessage({ type: 'load', model: 'onnx-community/whisper-base.en' });
+  setTimeout(() => res('timeout'), 270000);
+}));
+log('RESULT', JSON.stringify(r));
+await ctx.close();

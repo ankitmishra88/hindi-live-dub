@@ -1,0 +1,13 @@
+import { createRequire } from 'node:module'; const { chromium } = createRequire(import.meta.url)('playwright');
+import path from 'node:path'; import { rmSync } from 'node:fs';
+const ext = path.resolve('extension');
+const dir = '/tmp/claude-0/s/078555850359/scratchpad/profile3'; rmSync(dir, { recursive: true, force: true });
+const ctx = await chromium.launchPersistentContext(dir, { channel: 'chromium', headless: true, args: [`--disable-extensions-except=${ext}`, `--load-extension=${ext}`] });
+const sw = ctx.serviceWorkers()[0] || await ctx.waitForEvent('serviceworker');
+const id = sw.url().split('/')[2];
+const u = 'https://translate.googleapis.com/translate_a/single?client=gtx&sl=en&tl=hi&dt=t&q=hello';
+console.log('sw fetch:', await sw.evaluate((u) => fetch(u).then(r => r.text(), e => 'ERR ' + e.message), u));
+const p = await ctx.newPage(); p.on('console', m => console.log('c:', m.text().slice(0, 300)));
+await p.goto(`chrome-extension://${id}/options.html`);
+console.log('page isolated:', await p.evaluate(() => crossOriginIsolated), 'fetch:', await p.evaluate((u) => fetch(u).then(r => r.text(), e => 'ERR ' + e.message), u));
+await ctx.close();

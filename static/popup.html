@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Hindi Live Dub</title>
+<style>
+  :root { color-scheme: light dark; }
+  body { width: 300px; margin: 0; padding: 14px; font: 13px/1.4 system-ui, sans-serif; }
+  h1 { font-size: 15px; margin: 0 0 10px; }
+  button#toggle { width: 100%; padding: 10px; font-size: 15px; font-weight: 600; border: 0; border-radius: 8px;
+    background: #e8590c; color: #fff; cursor: pointer; }
+  button#toggle.on { background: #495057; }
+  button#toggle:disabled { opacity: 0.6; cursor: default; }
+  #status { margin: 10px 0; padding: 8px; border-radius: 6px; background: rgba(127,127,127,0.15); min-height: 18px; }
+  #status.error { background: rgba(224,49,49,0.18); }
+  #status.warn { background: rgba(245,159,0,0.22); }
+  label { display: block; margin-top: 10px; }
+  label span.v { float: right; opacity: 0.7; }
+  input[type=range] { width: 100%; margin: 2px 0 0; }
+  .row { display: flex; align-items: center; gap: 6px; margin-top: 10px; }
+  .row label { margin: 0; }
+  a { display: inline-block; margin-top: 12px; }
+  progress { width: 100%; margin-top: 6px; }
+</style>
+<h1>Hindi Live Dub · हिंदी डबिंग</h1>
+<button id="toggle">Start · शुरू करें</button>
+<div id="status"></div>
+<label>Original English volume · मूल आवाज़ <span class="v" id="volV"></span>
+  <input id="vol" type="range" min="0" max="100" step="1"></label>
+<label>Hindi voice speed · हिंदी गति <span class="v" id="rateV"></span>
+  <input id="rate" type="range" min="0.8" max="1.8" step="0.05"></label>
+<div class="row"><input id="subs" type="checkbox"><label for="subs">Show Hindi subtitles · हिंदी सबटाइटल</label></div>
+<a href="#" id="opts">Settings · सेटिंग्स</a>
+<script type="module" src="dist/popup.js"></script>
+</html>

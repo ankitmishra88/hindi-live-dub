@@ -1,0 +1,31 @@
+#hld-subtitle {
+  position: absolute;
+  left: 50%;
+  bottom: 14%;
+  transform: translateX(-50%);
+  max-width: 80%;
+  z-index: 2147483000;
+  pointer-events: none;
+  text-align: center;
+  font-family: "Kohinoor Devanagari", "Noto Sans Devanagari", "Devanagari Sangam MN", system-ui, sans-serif;
+  opacity: 0;
+  transition: opacity 0.15s ease;
+}
+#hld-subtitle.hld-fixed { position: fixed; }
+#hld-subtitle.hld-show { opacity: 1; }
+#hld-subtitle .hld-hi {
+  display: inline-block;
+  background: rgba(8, 8, 8, 0.82);
+  color: #fff;
+  font-size: clamp(16px, 2.2vw, 30px);
+  line-height: 1.45;
+  padding: 4px 12px;
+  border-radius: 6px;
+}
+#hld-subtitle .hld-en {
+  display: block;
+  margin-top: 4px;
+  color: #ddd;
+  font-size: clamp(11px, 1.2vw, 16px);
+  text-shadow: 0 0 4px #000, 0 0 4px #000;
+}
