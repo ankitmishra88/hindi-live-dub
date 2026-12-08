@@ -3,16 +3,72 @@
 A Brave / Chrome extension that listens to the English audio of the video you are
 watching and speaks it in Hindi, with Hindi subtitles on the YouTube player.
 
-## Install (Brave on macOS)
+## Install
 
-1. **Add a Hindi voice to macOS** (once): System Settings → Accessibility → Spoken Content →
-   System Voice → Manage Voices → Hindi → download *Lekha* (or any Hindi voice). Restart Brave.
-2. Download [`download/hindi-live-dub.zip`](download/hindi-live-dub.zip) from this repository and unzip it.
-3. Open `brave://extensions`, switch on **Developer mode**, click **Load unpacked** and choose
-   the unzipped `extension` folder.
-4. Open a YouTube video, click the extension icon (puzzle piece → Hindi Live Dub) and press **Start**.
+Works in Brave, Chrome or Edge on a desktop computer (macOS, Windows or Linux).
+The steps below use Brave on macOS; other browsers differ only in the extensions address.
 
-The first Start downloads the speech-recognition model (roughly 200 MB). Later starts take a few seconds.
+### Step 1: Add a Hindi voice to your computer (once)
+
+The free mode speaks with the Hindi voice built into your operating system.
+
+**macOS**
+
+1. Open **System Settings** → **Accessibility** → **Spoken Content**.
+2. Next to **System Voice**, open the menu and choose **Manage Voices…**.
+3. Find **Hindi**, tick a voice (for example *Lekha*; add a male voice too if one is listed) and wait for the download.
+4. Quit Brave completely (**Brave → Quit Brave**, or ⌘Q) and open it again so it sees the new voice.
+
+**Windows**: Settings → Time & language → Language & region → Add a language → Hindi, with
+**Text-to-speech** ticked. Then restart the browser.
+
+You can skip this step if you only use OpenAI mode. Without any Hindi voice the extension still shows
+Hindi subtitles, but says nothing.
+
+### Step 2: Download the extension
+
+1. Open [`download/hindi-live-dub.zip`](download/hindi-live-dub.zip) in this repository.
+2. Click the **Download raw file** button (the download arrow at the top right of the file view).
+3. Double-click the downloaded zip to unzip it. You get a folder called `extension`.
+4. Move the `extension` folder somewhere permanent, such as `Documents/hindi-live-dub/`.
+   The browser loads it from there every time, so do not delete it or leave it in Downloads if you clean that folder.
+
+### Step 3: Load it into Brave
+
+1. Type `brave://extensions` in the address bar and press Enter
+   (Chrome: `chrome://extensions`, Edge: `edge://extensions`).
+2. Switch on **Developer mode** (top right).
+3. Click **Load unpacked** (top left).
+4. Select the `extension` folder from Step 2 (the folder that contains `manifest.json`) and click **Select**.
+5. *Hindi Live Dub* appears in the list. Click the puzzle-piece icon in the toolbar and the pin
+   next to *Hindi Live Dub* so its button stays visible.
+
+### Step 4: First use
+
+1. Open any YouTube video and start playing it.
+2. Click the *Hindi Live Dub* button in the toolbar, then **Start · शुरू करें**.
+3. The first time, the popup shows *Getting the speech model ready…* while it downloads the
+   speech-recognition model (roughly 200 MB). Keep the popup closed or open; it continues either way.
+   Later starts take only a few seconds.
+4. The Hindi voice and subtitles start a few seconds after someone speaks. Press **Stop** in the
+   same popup to end dubbing.
+
+### Updating to a new version
+
+1. Download the new zip from Step 2 and replace the old `extension` folder with the new one (same location).
+2. In `brave://extensions`, click the circular reload arrow on the *Hindi Live Dub* card.
+3. Reload any open YouTube tabs.
+
+### Troubleshooting
+
+| Problem | What to do |
+|---|---|
+| Subtitles appear but no Hindi voice | No Hindi voice is installed, or Brave was not restarted after installing it. Repeat Step 1, then quit and reopen Brave. |
+| Popup says *slow mode: no GPU* and the voice falls far behind | Choose the *Tiny* model in **Settings**, or close other heavy tabs. |
+| Error mentioning the translation service | Google's free translation endpoint is rate-limiting. Wait a minute and press Start again. |
+| No subtitles on YouTube | Reload the YouTube tab once after installing or updating the extension. |
+| Original video sound is too quiet or too loud | Use the **Original English volume** slider in the popup. |
+| "Load unpacked" is missing | Developer mode is off; switch it on (Step 3.2). |
 
 ## Using it
 
