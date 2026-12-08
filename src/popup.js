@@ -48,6 +48,7 @@ async function init() {
   $('vol').value = Math.round(s.originalVolume * 100);
   $('rate').value = s.rate;
   $('subs').checked = s.subtitles;
+  $('gender').value = s.voiceGender;
   const labels = () => {
     $('volV').textContent = $('vol').value + '%';
     $('rateV').textContent = Number($('rate').value).toFixed(2) + '×';
@@ -61,6 +62,7 @@ async function init() {
   };
   $('vol').addEventListener('input', () => change({ originalVolume: $('vol').value / 100 }));
   $('rate').addEventListener('input', () => change({ rate: Number($('rate').value) }));
+  $('gender').addEventListener('change', () => change({ voiceGender: $('gender').value }));
   $('subs').addEventListener('change', () => change({ subtitles: $('subs').checked }));
   $('opts').addEventListener('click', (e) => {
     e.preventDefault();

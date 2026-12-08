@@ -5,6 +5,7 @@ export const DEFAULTS = {
   subtitles: true,
   whisperModel: 'onnx-community/whisper-base.en',
   voiceName: '',
+  voiceGender: 'female', // 'female' | 'male'
   openaiKey: '',
   sttModel: 'gpt-transcribe',
   translateModel: 'gpt-6-luna',

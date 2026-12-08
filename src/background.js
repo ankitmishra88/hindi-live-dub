@@ -29,10 +29,25 @@ function toTab(tabId, msg) {
   chrome.tabs.sendMessage(tabId, msg).catch(() => undefined);
 }
 
-async function findHindiVoice(preferred) {
+const MALE = /neel|rishi|hemant|madhur|ravi|\bmale\b|पुरुष/i;
+const FEMALE = /lekha|kiyara|swara|kalpana|heera|female|महिला/i;
+function voiceGender(v) {
+  if (v.gender === 'male' || v.gender === 'female') return v.gender;
+  if (FEMALE.test(v.voiceName)) return 'female';
+  if (MALE.test(v.voiceName)) return 'male';
+  return '';
+}
+
+// Picks the Hindi voice: the one chosen in Settings, else one of the wanted gender,
+// else any Hindi voice. `matched` says whether the gender wish was met.
+async function findHindiVoice(preferred, gender = 'female') {
   const voices = await chrome.tts.getVoices();
   const hindi = voices.filter((v) => (v.lang || '').toLowerCase().startsWith('hi'));
-  return hindi.find((v) => v.voiceName === preferred) || hindi[0] || null;
+  const chosen = hindi.find((v) => v.voiceName === preferred);
+  if (chosen) return { voice: chosen, matched: true };
+  const byGender = hindi.find((v) => voiceGender(v) === gender);
+  if (byGender) return { voice: byGender, matched: true };
+  return { voice: hindi[0] || null, matched: gender === 'female' };
 }
 
 async function stop(statusPatch = { status: 'stopped', detail: '' }) {
@@ -50,7 +65,7 @@ async function start(tabId, streamId) {
   await stop();
   const settings = await loadSettings();
   let warning = '';
-  if (settings.mode === 'free' && !(await findHindiVoice(settings.voiceName))) {
+  if (settings.mode === 'free' && !(await findHindiVoice(settings.voiceName)).voice) {
     warning = 'novoice';
   }
   await chrome.offscreen.createDocument({
@@ -64,7 +79,7 @@ async function start(tabId, streamId) {
 
 async function speak(text, rate, sendResponse) {
   const settings = await loadSettings();
-  const voice = await findHindiVoice(settings.voiceName);
+  const { voice, matched } = await findHindiVoice(settings.voiceName, settings.voiceGender);
   if (!voice) {
     sendResponse({ ok: false, reason: 'novoice' });
     return;
@@ -73,6 +88,8 @@ async function speak(text, rate, sendResponse) {
     voiceName: voice.voiceName,
     lang: voice.lang,
     rate,
+    // No voice of the wanted gender installed: lower the pitch for a deeper, male-like sound.
+    pitch: matched ? 1 : 0.6,
     enqueue: false,
     onEvent: (ev) => {
       if (['end', 'interrupted', 'cancelled', 'error'].includes(ev.type)) {

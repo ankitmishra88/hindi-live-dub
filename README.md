@@ -17,6 +17,9 @@ The first Start downloads the speech-recognition model (roughly 200 MB). Later s
 ## Using it
 
 - **Original English volume**: how loud the original sound stays under the Hindi voice.
+- **Hindi voice (Female / Male)**: uses an installed Hindi voice of that kind. If no male Hindi voice
+  is installed, the available voice is played at a lower pitch instead. You can also pick an exact
+  voice in Settings.
 - **Hindi voice speed**: the voice also speeds up by itself when it falls behind.
 - Pausing or jumping in the video stops the Hindi voice; it resumes with what is said next.
 - The Hindi voice runs a few seconds behind the picture. That is unavoidable when translating live speech.

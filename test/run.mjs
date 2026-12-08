@@ -23,14 +23,15 @@ sw = ctx.serviceWorkers()[0] || await ctx.waitForEvent('serviceworker');
 const log = (...a) => console.log(`[${((Date.now() - t0) / 1000).toFixed(1)}s]`, ...a);
 const t0 = Date.now();
 // record tts requests and subtitle messages in the service worker
-await sw.evaluate((NOVOICE) => {
+await sw.evaluate(([NOVOICE, VOICES, GENDER]) => {
+  if (GENDER) chrome.storage.local.set({ voiceGender: GENDER });
   self.__tts = []; self.__subs = []; self.__stops = 0;
   const speak = chrome.tts.speak.bind(chrome.tts);
-  chrome.tts.speak = (text, opts) => { self.__tts.push({ text, rate: opts.rate, voice: opts.voiceName }); setTimeout(() => opts.onEvent({ type: 'end' }), 1500); };
-  if (!NOVOICE) chrome.tts.getVoices = async () => [{ voiceName: 'Lekha', lang: 'hi-IN' }];
+  chrome.tts.speak = (text, opts) => { self.__tts.push({ text, rate: opts.rate, voice: opts.voiceName, pitch: opts.pitch }); setTimeout(() => opts.onEvent({ type: 'end' }), 1500); };
+  if (!NOVOICE) chrome.tts.getVoices = async () => JSON.parse(VOICES);
   const stop = chrome.tts.stop.bind(chrome.tts); chrome.tts.stop = () => { self.__stops++; stop(); };
   chrome.runtime.onMessage.addListener((m) => { if (m.type === 'subtitle') self.__subs.push(m.hindi + ' | ' + m.english); });
-}, !!process.env.NOVOICE);
+}, [!!process.env.NOVOICE, process.env.VOICES || '[{"voiceName":"Lekha","lang":"hi-IN"}]', process.env.GENDER || '']);
 const page = await ctx.newPage();
 page.on('console', (m) => log('page:', m.text()));
 await page.goto('http://localhost/');
