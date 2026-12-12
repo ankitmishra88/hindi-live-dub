@@ -1,5 +1,6 @@
 // End-to-end test in headless Chromium. Build first with: node build.mjs --test
 // Scenarios (env SCENARIO): online (default) | online-fail | system | system-fast | events | events-live | speakers | speakers-system
+//   pause | pause-live | pause-userplay | pause-jump | pause-novoice
 import { createRequire } from 'node:module';
 const { chromium } = createRequire(import.meta.url)('playwright');
 import http from 'node:http';
@@ -61,13 +62,13 @@ await sw.evaluate(async ([settings, ttsMs, twoVoices]) => {
     self.__tts.push({ text, voice: opts.voiceName, pitch: opts.pitch });
     setTimeout(() => opts.onEvent({ type: 'end' }), ttsMs);
   };
-  chrome.tts.getVoices = async () => [{ voiceName: 'Lekha', lang: 'hi-IN' }, ...(twoVoices ? [{ voiceName: 'Neel', lang: 'hi-IN' }] : [])];
-}, [{ voiceEngine: scenario.startsWith('system') || scenario === 'speakers-system' ? 'system' : 'online', simulateVoiceOutage: scenario === 'online-fail' }, scenario === 'system-fast' ? 60 : 1500, scenario === 'speakers-system']);
+  chrome.tts.getVoices = async () => (settings.simulateVoiceOutage && settings.timing === 'pause' ? [] : [{ voiceName: 'Lekha', lang: 'hi-IN' }, ...(twoVoices ? [{ voiceName: 'Neel', lang: 'hi-IN' }] : [])]);
+}, [{ voiceEngine: scenario.startsWith('system') || scenario === 'speakers-system' ? 'system' : 'online', simulateVoiceOutage: scenario === 'online-fail' || scenario === 'pause-novoice', timing: scenario.startsWith('pause') ? 'pause' : 'live' }, scenario === 'system-fast' ? 60 : 1500, scenario === 'speakers-system']);
 
 const page = await ctx.newPage();
 await page.goto('http://localhost/');
 if (scenario.startsWith('speakers')) await page.evaluate(() => { document.getElementById('v').src = 'two-speakers.wav'; });
-if (scenario === 'events-live') await page.evaluate(() => { document.getElementById('v').src = 'jfk.wav?live=1'; });
+if (scenario === 'events-live' || scenario === 'pause-live') await page.evaluate(() => { document.getElementById('v').src = 'jfk.wav?live=1'; });
 const tabId = await sw.evaluate(async () => (await chrome.tabs.query({ active: true, lastFocusedWindow: true }))[0].id);
 const popup = await ctx.newPage();
 await popup.goto(`chrome-extension://${id}/popup.html?tabId=${tabId}`);
@@ -83,7 +84,33 @@ const playClip = async () => {
 };
 const drain = async () => { for (let i = 0; i < 40; i++) { await sleep(500); const d = await diag(); if (d && !d.pending && !d.queued && d.spoken + d.lost >= d.pieces - 1) break; } await sleep(1500); };
 
-if (scenario.startsWith('events')) {
+if (scenario.startsWith('pause')) {
+  // Sample what the video and the Hindi voice are doing every 100 ms.
+  const v = () => page.evaluate(() => { const v = document.getElementById('v'); return { paused: v.paused, ended: v.ended, t: +v.currentTime.toFixed(2) }; });
+  await page.evaluate(() => document.getElementById('v').play());
+  const start = Date.now();
+  let both = 0, speakingSamples = 0, speakingWhilePlaying = 0, pausedSamples = 0, acted = false, afterAct = null;
+  let ended = false;
+  while (Date.now() - start < 70000) {
+    await sleep(100);
+    const [vid, d] = await Promise.all([v(), diag()]);
+    if (!d) break;
+    if (d.speakingNow) { speakingSamples++; if (vid.paused) both++; else speakingWhilePlaying++; }
+    if (vid.paused && !vid.ended) pausedSamples++;
+    if (!acted && d.holding && vid.paused && scenario === 'pause-userplay') { acted = true; await page.evaluate(() => document.getElementById('v').play()); await sleep(400); afterAct = { ...(await v()), holding: (await diag()).holding }; }
+    if (!acted && d.holding && vid.paused && d.speakingNow && scenario === 'pause-jump') { acted = true; await page.evaluate(() => { document.getElementById('v').currentTime += 4; }); await sleep(900); const dd = await diag(); afterAct = { ...(await v()), holding: dd.holding, speakingNow: dd.speakingNow, flushes: dd.flushes }; }
+    if (vid.ended && !d.holding && !d.pending && !d.queued && !d.speakingNow) { ended = true; break; }
+  }
+  const d = await diag();
+  log(`video reached its end: ${ended}, took ${((Date.now() - start) / 1000).toFixed(1)} s for an 11 s clip`);
+  log(`holds ${d.holds}, refused "${d.refused}", pieces ${d.pieces}, spoken ${d.spoken}, lost ${d.lost}, cleared ${d.flushes}`);
+  log(`while Hindi was playing: video paused in ${both} samples, playing in ${speakingWhilePlaying} samples`);
+  if (afterAct) log('right after the viewer acted:', JSON.stringify(afterAct));
+  log('log:\n  ' + d.log.join('\n  '));
+  await popup.bringToFront();
+  await sleep(1200);
+  log('popup live:\n' + (await popup.innerText('#live')));
+} else if (scenario.startsWith('events')) {
   const flushes = async () => (await diag()).flushes;
   const fire = (fn) => page.evaluate(fn);
   await page.evaluate(() => document.getElementById('v').play());

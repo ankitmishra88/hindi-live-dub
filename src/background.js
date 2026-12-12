@@ -37,6 +37,7 @@ async function stop(statusPatch = { status: 'stopped', detail: '' }) {
     await toOffscreen({ type: 'stop' });
     await chrome.offscreen.closeDocument().catch(() => undefined);
   }
+  toTab(state.tabId, { type: 'release' });
   toTab(state.tabId, { type: 'clear' });
   await setState({ running: false, progress: null, ...statusPatch });
 }
@@ -100,6 +101,19 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       return;
     case 'subtitle':
       getState().then((state) => toTab(state.tabId, msg));
+      return;
+    case 'hold':
+      // Ask the page to pause its video; answers { ok: false } where that is not possible.
+      getState()
+        .then((state) => chrome.tabs.sendMessage(state.tabId, { type: 'hold' }))
+        .then((reply) => sendResponse(reply || { ok: false, reason: 'no reply' }), () => sendResponse({ ok: false, reason: 'no page script' }));
+      return true;
+    case 'unhold':
+      // The viewer resumed the video themselves during our pause.
+      toOffscreen({ type: 'unhold' });
+      return;
+    case 'release':
+      getState().then((state) => toTab(state.tabId, { type: 'release' }));
       return;
     case 'tts-speak':
       speak(msg.text, msg.rate, msg.gender, sendResponse);

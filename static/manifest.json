@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Hindi Live Dub",
   "description": "Listens to the English audio of a YouTube video and speaks it in Hindi while you watch.",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "minimum_chrome_version": "116",
   "permissions": ["tabCapture", "offscreen", "storage", "tts", "activeTab"],
   "host_permissions": [

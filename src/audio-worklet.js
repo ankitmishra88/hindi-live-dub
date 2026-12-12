@@ -24,8 +24,12 @@ class Segmenter extends AudioWorkletProcessor {
     this.avg = 0; // recent loudness (about 1.5 s)
     this.peak = 0;
     this.count = 0;
+    this.held = false;
     this.port.onmessage = (e) => {
       if (e.data === 'reset') this.reset();
+      // While the video is paused for the Hindi voice, its silence is not a pause in the speech.
+      if (e.data === 'hold') this.held = true;
+      if (e.data === 'resume') this.held = false;
     };
   }
 
@@ -65,10 +69,11 @@ class Segmenter extends AudioWorkletProcessor {
     const rms = Math.sqrt(sum / n);
     const frameSec = FRAME / sampleRate;
 
-    this.noise = Math.min(rms, this.noise * 1.002 + 1e-6);
+    const heldQuiet = this.held && rms <= Math.max(ABS_FLOOR, this.noise * 1.6, this.avg * 0.35);
+    if (!heldQuiet) this.noise = Math.min(rms, this.noise * 1.002 + 1e-6);
     const quietBelow = Math.max(ABS_FLOOR, this.noise * 1.6, this.avg * 0.35);
     const isLoud = rms > quietBelow;
-    this.avg += (rms - this.avg) * (frameSec / 1.5);
+    if (!heldQuiet) this.avg += (rms - this.avg) * (frameSec / 1.5);
 
     // Report the loudest level about once a second (shown in the popup).
     this.peak = Math.max(this.peak, rms);
@@ -77,6 +82,8 @@ class Segmenter extends AudioWorkletProcessor {
       this.peak = 0;
       this.count = 0;
     }
+
+    if (heldQuiet) return true;
 
     if (!this.active) {
       this.pre.push(frame);

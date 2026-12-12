@@ -7,7 +7,8 @@ import { timeStretch, trimSilence } from './stretch.js';
 const MAX_LAG_MS = 12000; // pieces older than this are dropped instead of spoken
 const MAX_PENDING = 3; // recognition backlog limit
 const GPU_START_LIMIT_MS = 45000;
-const BEHIND_MS = 5000; // more lag than this: keep pauses short to catch up
+const BEHIND_MS = 5000;
+const HOLD_LIMIT_MS = 20000; // the video never stays paused by us longer than this // more lag than this: keep pauses short to catch up
 
 let settings = null;
 let stream = null;
@@ -30,9 +31,10 @@ let systemBroken = false;
 let previousEnglish = '';
 let lastDetected = ''; // gender of the last speaker whose pitch was clear
 let last = null; // timing and speaker of the sentence spoken before
+let hold = null; // the current pause of the video, shared by the pieces waiting on it
 let nextId = 1;
 const waiters = new Map();
-const diag = { level: 0, ticks: 0, pieces: 0, spoken: 0, lost: 0, flushes: 0, heard: '', speaker: '', engine: '', log: [] };
+const diag = { level: 0, ticks: 0, pieces: 0, spoken: 0, lost: 0, flushes: 0, holds: 0, refused: '', heard: '', speaker: '', engine: '', log: [] };
 function note(text) {
   diag.log.push(text);
   if (diag.log.length > 30) diag.log.shift();
@@ -105,6 +107,54 @@ function cleanTranscript(text) {
     .trim();
 }
 
+// ---------- pause-and-speak ----------
+
+// Pauses the video for a piece of speech. Pieces that arrive while it is already
+// paused share the same hold; the video resumes when all of them are done.
+function requestHold(piece) {
+  if (hold) {
+    hold.count++;
+    piece.hold = hold;
+    return;
+  }
+  const h = { count: 1, done: false };
+  hold = h;
+  piece.hold = h;
+  h.timer = setTimeout(() => {
+    note('video resumed by the safety timer');
+    releaseHold(h);
+  }, HOLD_LIMIT_MS);
+  // Resolves to true when the page really paused its video for us.
+  h.ready = chrome.runtime
+    .sendMessage({ target: 'background', type: 'hold' })
+    .then((reply) => reply, () => null)
+    .then((reply) => {
+      if (reply?.ok && !h.done) {
+        diag.holds++;
+        diag.refused = '';
+        segmenter?.port.postMessage('hold');
+        return true;
+      }
+      diag.refused = reply?.reason || 'no reply';
+      releaseHold(h, false);
+      return false;
+    });
+}
+
+function doneHold(h) {
+  if (!h || h.done) return;
+  if (--h.count <= 0) releaseHold(h);
+}
+
+function releaseHold(h, resume = true) {
+  if (!h || h.done) return;
+  h.done = true;
+  clearTimeout(h.timer);
+  if (hold === h) hold = null;
+  segmenter?.port.postMessage('resume');
+  if (resume) send({ type: 'release' });
+}
+
 async function pumpRecognition() {
   if (recognising) return;
   recognising = true;
@@ -112,11 +162,10 @@ async function pumpRecognition() {
     const piece = pending.shift();
     const gen = generation;
     const t0 = Date.now();
-    piece.sec = piece.samples.length / 16000;
-    // Before the samples are handed to the recogniser: whose voice is this?
-    const hz = estimatePitch(piece.samples);
+    const hz = piece.hz;
     lastDetected = genderFromPitch(hz, lastDetected);
     const gender = settings.speakerVoice === 'auto' ? lastDetected : settings.speakerVoice;
+    let queued = false;
     try {
       const raw =
         settings.mode === 'openai'
@@ -134,17 +183,21 @@ async function pumpRecognition() {
       previousEnglish = english;
       diag.heard = english;
       diag.speaker = gender + (hz ? ` (${Math.round(hz)} Hz)` : '');
-      const item = { english, hindi, gender, hz, speechSec: Math.max(0.8, piece.sec - 0.3), t: piece.t, origStart: piece.t - piece.sec * 1000, origEnd: piece.t };
+      const item = { english, hindi, gender, hz, hold: piece.hold, speechSec: Math.max(0.8, piece.sec - 0.3), t: piece.t, origStart: piece.t - piece.sec * 1000, origEnd: piece.t };
       if (engine(gender) === 'online' && !settings.simulateVoiceOutage) {
         // Fetch the audio now so it is ready when the previous sentence finishes.
         item.audio = fetchHindiSpeech(hindi);
         item.audio.catch(() => undefined);
       }
       ttsQueue.push(item);
+      queued = true;
       pumpSpeech();
     } catch (err) {
       note('error: ' + String(err?.message || err));
       if (gen === generation) status('error', String(err?.message || err));
+    } finally {
+      // Nothing to say for this piece: let the video go on.
+      if (!queued) doneHold(piece.hold);
     }
   }
   recognising = false;
@@ -225,11 +278,13 @@ async function playMatched(blobs, item, rate, gen) {
 
   let tempo = rate;
   let pitch = item.gender === 'male' ? 0.8 : 1;
-  if (settings.matchSpeaker) {
+  // With the video paused there is nothing to keep up with: use the chosen speed.
+  if (item.held) tempo = settings.rate;
+  else if (settings.matchSpeaker) {
     // Faster while sentences are waiting, so the dub does not fall behind.
     tempo = clamp(dur / item.speechSec, 0.9, 1.6) * (1 + 0.1 * Math.min(ttsQueue.length, 3));
-    if (settings.speakerVoice === 'auto' && item.hz && voiceHz) pitch = clamp(item.hz / voiceHz, 0.68, 1.15);
   }
+  if (settings.matchSpeaker && settings.speakerVoice === 'auto' && item.hz && voiceHz) pitch = clamp(item.hz / voiceHz, 0.68, 1.15);
   tempo = Math.min(tempo, 1.8);
   // Playing at `pitch` speed shifts the pitch but also the length, so first
   // stretch the audio to the length that makes the result come out right.
@@ -265,7 +320,7 @@ async function speakItem(item, rate, gen, tries = 0) {
     else if (eng === 'online') await speakOnline(item, rate, gen);
     else if (eng === 'system') {
       // The system voice takes a speed directly: fit the sentence into the original's length.
-      const fitted = settings.matchSpeaker ? clamp((item.hindi.length * 0.07) / item.speechSec, 0.9, 1.6) : rate;
+      const fitted = item.held ? settings.rate : settings.matchSpeaker ? clamp((item.hindi.length * 0.07) / item.speechSec, 0.9, 1.6) : rate;
       await speakSystem(item.hindi, fitted, item.gender);
     }
     else await wait(Math.min(5000, 1200 + item.hindi.length * 50)); // no voice: keep the subtitle readable
@@ -291,7 +346,10 @@ async function pumpSpeech() {
   while (ttsQueue.length) {
     const item = ttsQueue.shift();
     const gen = generation;
-    if (Date.now() - item.t > MAX_LAG_MS) {
+    // Is the video paused for this sentence? Then there is no lag to manage.
+    item.held = !!(item.hold && (await item.hold.ready) && !item.hold.done);
+    if (gen !== generation) continue;
+    if (!item.held && Date.now() - item.t > MAX_LAG_MS) {
       diag.lost++;
       note('dropped (too far behind): ' + item.english);
       continue;
@@ -302,7 +360,7 @@ async function pumpSpeech() {
     // as the speaker did, so pauses survive and it is audible who is talking when.
     // If the Hindi ran longer than the English the pause shrinks instead of adding
     // lag, and a change of speaker always gets a clear gap.
-    if (last) {
+    if (last && !item.held) {
       const minGap = item.gender !== last.gender ? 500 : 150;
       const natural = last.speakStart + (item.origStart - last.origStart) - last.speakEnd;
       const behind = ttsQueue.length > 0 || Date.now() - item.origEnd > BEHIND_MS;
@@ -327,6 +385,8 @@ async function pumpSpeech() {
       }
     } catch (err) {
       if (gen === generation) status('error', String(err?.message || err));
+    } finally {
+      doneHold(item.hold);
     }
   }
   speaking = false;
@@ -342,6 +402,7 @@ function flush(reason = '') {
   ttsQueue = [];
   previousEnglish = '';
   last = null;
+  releaseHold(hold); // a jump or stop while the video was paused for us: let it play
   segmenter?.port.postMessage('reset');
   try {
     currentSource?.stop();
@@ -387,9 +448,13 @@ async function start(streamId, s) {
       return;
     }
     diag.pieces++;
-    pending.push({ samples: e.data.samples, t: Date.now() });
+    const piece = { samples: e.data.samples, t: Date.now(), sec: e.data.samples.length / 16000 };
+    // Whose voice is this? Also tells speech from music: only voiced pieces pause the video.
+    piece.hz = estimatePitch(piece.samples);
+    if (settings.timing === 'pause' && piece.hz) requestHold(piece);
+    pending.push(piece);
     while (pending.length > MAX_PENDING) {
-      pending.shift(); // recognition cannot keep up: skip ahead
+      doneHold(pending.shift().hold); // recognition cannot keep up: skip ahead
       diag.lost++;
       note('skipped a piece (recognition backlog)');
     }
@@ -410,7 +475,7 @@ function stop() {
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (msg.target !== 'offscreen') return;
   if (msg.type === 'diag') {
-    sendResponse({ ...diag, engineNow: settings ? diag.engine || engine() : '', play: playCtx?.state, analyser: anaCtx?.state, gain: gain?.gain.value, pending: pending.length, queued: ttsQueue.length });
+    sendResponse({ ...diag, holding: !!hold, speakingNow: !!currentSource, engineNow: settings ? diag.engine || engine() : '', play: playCtx?.state, analyser: anaCtx?.state, gain: gain?.gain.value, pending: pending.length, queued: ttsQueue.length });
     return;
   }
   if (msg.type === 'start') {
@@ -422,6 +487,8 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     stop();
   } else if (msg.type === 'flush') {
     flush(msg.reason || 'pause or seek');
+  } else if (msg.type === 'unhold') {
+    releaseHold(hold, false);
   } else if (msg.type === 'settings' && settings) {
     Object.assign(settings, msg.patch);
     if (gain && 'originalVolume' in msg.patch) gain.gain.value = settings.originalVolume;

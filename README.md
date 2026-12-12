@@ -73,20 +73,28 @@ not to send the Hindi text to Google for speaking.
 
 ## Using it
 
+- **Timing**:
+  - *Pause video for each sentence* (default): when the speaker pauses, the video is paused, the
+    Hindi sentence is spoken, and the video continues. Picture and Hindi stay in step. Expect a
+    second or two of silence before each Hindi sentence while it is translated, and watching takes
+    about twice as long. Works on youtube.com; live streams and other sites use Live timing.
+    If you press play yourself during such a pause, the extension leaves the video playing.
+  - *Live*: the video keeps playing and the Hindi follows a few seconds behind.
 - The popup shows what it is doing while it runs: the sound level, the last English sentence it
   heard, and how many pieces were spoken, skipped, or cleared by a pause or jump.
 - **Original English volume**: how loud the original sound stays under the Hindi voice.
 - **Hindi voice**: *Match the speaker* (default) listens to how high or low each speaker's voice is
   and answers with a female or male voice accordingly; a man's lines are also shown in yellow
   subtitles and a woman's in white. *Always female* / *Always male* fix the voice.
-- **Match speaker's speed and tone** (default on): each Hindi sentence is fitted to the time the
-  speaker took for the original and its pitch is moved toward the speaker's own. Turn it off to
-  set a fixed speed with the **Hindi voice speed** slider.
-- **Pauses**: the Hindi keeps the speaker's rhythm. Sentences start as far apart as the originals
+- **Match speaker's speed and tone** (default on): the Hindi voice's pitch is moved toward the
+  speaker's own. With *Live* timing each Hindi sentence is also fitted to the time the speaker
+  took; with *Pause* timing the **Hindi voice speed** slider sets the speed.
+- **Pauses** (Live timing): the Hindi keeps the speaker's rhythm. Sentences start as far apart as the originals
   did, and a change of speaker always gets a clear gap. Pauses shrink when the dub is behind.
 - Pausing, or jumping more than a few seconds in a recorded video, stops the Hindi voice; it resumes
   with what is said next. On live streams only pausing does this.
-- The Hindi voice runs a few seconds behind the picture. That is unavoidable when translating live speech.
+- With *Live* timing the Hindi voice runs a few seconds behind the picture. That is unavoidable
+  when translating speech as it is spoken.
 - It works on any tab with sound; subtitles appear only on youtube.com.
 
 ## Settings
@@ -113,7 +121,7 @@ node build.mjs
 
 The loadable extension is written to `extension/`. `node build.mjs --test` plus
 `node test/run.mjs` runs the end-to-end test in headless Chromium
-(`SCENARIO=online|online-fail|system|system-fast|speakers|speakers-system|events|events-live`).
+(`SCENARIO=online|online-fail|system|system-fast|speakers|speakers-system|events|events-live|pause|pause-live|pause-userplay|pause-jump|pause-novoice`).
 
 ## Known limits
 

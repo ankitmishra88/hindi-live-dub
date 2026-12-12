@@ -59,6 +59,9 @@ function renderLive() {
   const voice = { online: 'online voice', system: "computer's voice", openai: 'OpenAI voice', none: 'no voice (subtitles only)' }[live.engineNow] || '';
   add(`Pieces heard ${live.pieces} · spoken ${live.spoken} · skipped ${live.lost} · cleared by pause/jump ${live.flushes}`);
   if (voice) add('Voice: ' + voice);
+  const why = { live: 'this is a live stream', 'no video': 'no video found', 'no page script': 'reload this tab once, or the site is not YouTube' }[live.refused];
+  if (live.refused && why) add('Not pausing the video: ' + why);
+  else if (live.holds) add(`Video paused for Hindi ${live.holds} times`);
 }
 async function pollLive() {
   if (state.running) {
@@ -73,13 +76,15 @@ async function init() {
   $('rate').value = s.rate;
   $('subs').checked = s.subtitles;
   $('match').checked = s.matchSpeaker;
+  $('timing').value = s.timing;
   $('gender').value = s.speakerVoice;
   const labels = () => {
     $('volV').textContent = $('vol').value + '%';
-    // With matching on, the speed follows the speaker, so the slider is not used.
-    $('rate').disabled = $('match').checked;
-    $('rateRow').classList.toggle('off', $('match').checked);
-    $('rateV').textContent = $('match').checked ? 'follows speaker' : Number($('rate').value).toFixed(2) + '×';
+    // Live with matching on: the speed follows the speaker, so the slider is not used.
+    const follows = $('match').checked && $('timing').value === 'live';
+    $('rate').disabled = follows;
+    $('rateRow').classList.toggle('off', follows);
+    $('rateV').textContent = follows ? 'follows speaker' : Number($('rate').value).toFixed(2) + '×';
   };
   labels();
 
@@ -91,6 +96,7 @@ async function init() {
   $('vol').addEventListener('input', () => change({ originalVolume: $('vol').value / 100 }));
   $('rate').addEventListener('input', () => change({ rate: Number($('rate').value) }));
   $('gender').addEventListener('change', () => change({ speakerVoice: $('gender').value }));
+  $('timing').addEventListener('change', () => change({ timing: $('timing').value }));
   $('match').addEventListener('change', () => change({ matchSpeaker: $('match').checked }));
   $('subs').addEventListener('change', () => change({ subtitles: $('subs').checked }));
   $('opts').addEventListener('click', (e) => {

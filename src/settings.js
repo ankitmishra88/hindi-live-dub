@@ -6,6 +6,7 @@ export const DEFAULTS = {
   whisperModel: 'onnx-community/whisper-base.en',
   voiceEngine: 'online', // 'online' (Google voice) | 'system' (operating system voice)
   voiceName: '',
+  timing: 'pause', // 'pause' (pause the video while the Hindi is spoken) | 'live' (video keeps playing)
   matchSpeaker: true, // fit each Hindi sentence to the original's length and pitch
   speakerVoice: 'auto', // 'auto' (male or female voice by the speaker's pitch) | 'female' | 'male'
   openaiKey: '',

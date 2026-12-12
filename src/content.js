@@ -38,9 +38,40 @@ function flush(reason) {
   }
 }
 
-chrome.runtime.onMessage.addListener((msg) => {
+// ----- pause-and-speak: the extension pauses the video while the Hindi is spoken -----
+let selfPaused = false; // the video is paused by us, not by the viewer
+let heldVideo = null;
+
+function mainVideo() {
+  const all = [...document.querySelectorAll('video')];
+  return document.querySelector('video.html5-main-video') || all.find((v) => !v.paused) || all[0] || null;
+}
+
+function hold() {
+  const v = mainVideo();
+  if (!v) return { ok: false, reason: 'no video' };
+  if (!Number.isFinite(v.duration)) return { ok: false, reason: 'live' };
+  if (v.paused || v.ended) return { ok: false, reason: 'not playing' };
+  selfPaused = true;
+  heldVideo = v;
+  v.pause();
+  return { ok: true };
+}
+
+function release() {
+  const v = heldVideo;
+  const mine = selfPaused;
+  selfPaused = false;
+  heldVideo = null;
+  // Resume only if it is still our pause; if the viewer pressed play meanwhile, leave it.
+  if (mine && v && v.paused && !v.ended) v.play().catch(() => undefined);
+}
+
+chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (msg.type === 'subtitle') show(msg.hindi, msg.english, msg.gender);
   else if (msg.type === 'clear') clear();
+  else if (msg.type === 'hold') sendResponse(hold());
+  else if (msg.type === 'release') release();
 });
 
 // Media events do not bubble, so listen in the capture phase.
@@ -69,11 +100,25 @@ document.addEventListener(
   (e) => {
     if (!isVideo(e)) return;
     const v = e.target;
+    if (selfPaused && v === heldVideo) return; // our own pause
     clearTimeout(pauseTimer);
     // Only a pause that lasts counts; at the natural end let the last sentences finish.
     pauseTimer = setTimeout(() => {
-      if (v.paused && !v.ended && v.isConnected) flush('video paused');
+      if (v.paused && !v.ended && v.isConnected && !(selfPaused && v === heldVideo)) flush('video paused');
     }, 500);
+  },
+  true
+);
+// The viewer pressed play during our pause: it is their playback now.
+document.addEventListener(
+  'play',
+  (e) => {
+    if (selfPaused && e.target === heldVideo) {
+      selfPaused = false;
+      try {
+        chrome.runtime.sendMessage({ target: 'background', type: 'unhold' }).catch(() => undefined);
+      } catch {}
+    }
   },
   true
 );
